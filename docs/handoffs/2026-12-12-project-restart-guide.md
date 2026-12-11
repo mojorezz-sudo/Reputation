@@ -20,8 +20,8 @@
 | PR #20 branch | \`sprint-2/openid4vp-attested-direct-post\` | [Branch](https://github.com/mojorezz-sudo/Reputation/tree/sprint-2/openid4vp-attested-direct-post) |
 | PR #20 head | \`1e2ee8c22e88cdc00dfcf5f1838890d422cdb122\` | |
 | PR #21 branch | \`sprint-2/sd-jwt-vc-and-atomic-stores\` | [Branch](https://github.com/mojorezz-sudo/Reputation/tree/sprint-2/sd-jwt-vc-and-atomic-stores) |
-| PR #21 current head (handoff-only docs commit) | \`9e456506510d36fc59ff61387de9b2f35cd70b80\` | |
-| Latest code-bearing/tested head before this handoff | \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\` | |
+| Last code-bearing/tested head before handoff documentation was added | \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\` | |
+| Current PR #21 branch head | Check the live PR; subsequent commits only add/update this handoff document. | |
 | Latest CI run seen in GitHub | SUCCESS, 176 tests / 17 files, TypeScript typecheck passed; run is from 2026-11-06, not a new run on 2026-12-12 | [Actions run #42291212414](https://github.com/mojorezz-sudo/Reputation/actions/runs/42291212414) |
 
 **Important dependency:** review/merge PR #20 before considering PR #21 for merge. PR #21 is based on PR #20's branch, not directly on \`main\`. Do not merge either PR or mark either ready without reviewing the blockers in ADR 0010/0011 and issues #13/#14/#16/#18/#19. Re-run all CI on the latest head before further decisions.
@@ -351,7 +351,7 @@ The linked status registry in \`src/credentials/derived-status.ts\` is developme
 The latest visible GitHub Actions run at the time of this handoff is:
 - Run ID: \`42291212414\`
 - Commit: \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\`
-- The current PR #21 head is \`9e456506510d36fc59ff61387de9b2f35cd70b80\`, a documentation-only handoff commit. No newer CI run was triggered/visible for that docs-only head; the 176-test result applies to the preceding code-bearing commit, not the current branch SHA.
+- Handoff documentation was added in subsequent docs-only commits. No newer CI run was triggered/visible for those docs-only heads; the 176-test result applies to the last code-bearing commit above, not the current branch SHA. Check the live PR head before any code changes.
 - Result: success
 - Reported: 176 tests across 17 test files; TypeScript typecheck passed.
 - Link: https://github.com/mojorezz-sudo/Reputation/actions/runs/42291212414
@@ -498,7 +498,7 @@ Paste this into a new ChatGPT conversation:
 
 > We are continuing Project On-chain Reputation. Read the full handoff at https://github.com/mojorezz-sudo/Reputation/blob/sprint-2/sd-jwt-vc-and-atomic-stores/docs/handoffs/2026-12-12-project-restart-guide.md and inspect the live repository/PRs before changing anything.
 >
-> Repository: https://github.com/mojorezz-sudo/Reputation. PR #20 is the OpenID4VP signed-request/encrypted direct_post.jwt pilot (draft, base main). PR #21 is SD-JWT VC + encrypted Redis atomic replay storage (draft, stacked on PR #20). Current PR #21 head is 9e456506510d36fc59ff61387de9b2f35cd70b80 (documentation-only handoff commit); the last code-bearing commit 57684b0b94f958438821f519ab96b5dcc0c8b4d7 passed 176 tests / 17 files and typecheck on 2026-11-06. Recheck current status and rerun CI.
+> Repository: https://github.com/mojorezz-sudo/Reputation. PR #20 is the OpenID4VP signed-request/encrypted direct_post.jwt pilot (draft, base main). PR #21 is SD-JWT VC + encrypted Redis atomic replay storage (draft, stacked on PR #20). The last code-bearing commit 57684b0b94f958438821f519ab96b5dcc0c8b4d7 passed 176 tests / 17 files and typecheck on 2026-11-06; subsequent commits only update this handoff document. Check the live branch head and rerun CI before any code change.
 >
 > Be a rigorous security/privacy engineering partner. Do actual work, verify every write/test, don't invent progress. Keep issuance PoP and presentation nonce/audience as separate layers. Keep verifier client_id, redirect/response URI and transport audience separate; never use redirect_uri as the attested client identifier. Do not merge or deploy without explicit approval. Prioritize real Redis failover/durability tests, KMS key lifecycle, privacy-preserving status lists, and two independent OpenID4VP wallet/conformance tests before claiming production readiness. SD-JWT selective disclosure is not ZK or unlinkability. Do not add LendingHistory until these boundaries are addressed.
 >
