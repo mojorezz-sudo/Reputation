@@ -363,6 +363,15 @@ Additional new test suites include:
 
 **The 176-test result is a historical CI result on the exact commit above, not proof that the current default branch or an untested later commit is green.** Always rerun CI after rebasing/updating.
 
+### Newly observed CI regression on the current handoff branch (2026-12-11)
+
+- Current branch head at the time checked: `447ea755d3f919aa4be93911fecb816747539e86` (documentation-only commits after the last code-bearing/tested head).
+- Latest run: [Actions run #48900810549](https://github.com/mojorezz-sudo/Reputation/actions/runs/48900810549) — FAILED, 175 passed / 1 failed across 17 files.
+- Failure: `test/onchain-age-credential-issuance.test.ts`, test “issues a direct VC 2.0 vc+jwt without exposing the source wallet or evidence transaction”.
+- Root cause: test fixture `NOW = 2026-11-01T17:00:00Z` issues a credential valid until `2026-11-08T17:00:00Z`; the test then calls `jwtVerify(..., { issuer: ISSUER })` without `currentDate: NOW`. On 2026-12-11 the test correctly sees the fixture JWT as expired.
+- Suggested deterministic test-only correction: pass `currentDate: NOW` to that `jwtVerify` call (or use a time-relative fixture and fixed verifier clock). **Do not weaken the production expiry check or remove `exp` validation.**
+- This is a stale-time test fixture exposed by the passage of time, not evidence that an expired credential should be accepted. Fix and rerun CI before any merge/readiness decision.
+
 ---
 
 ## 7. Open security/privacy/production blockers
