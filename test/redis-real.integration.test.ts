@@ -21,6 +21,7 @@ import { afterEach, describe, expect, test } from 'vitest'
 import {
   RedisIssuanceSessionStore,
   RedisOpenId4VpTransactionStore,
+  assertRedisDurabilityConfig,
   type RedisStoreOptions,
 } from '../src/storage/redis-atomic.js'
 import type { OpenId4VpTransaction } from '../src/openid4vp/interop/types.js'
@@ -55,8 +56,11 @@ const { publicKey: issuerPublicKey } = await generateKeyPair('ES256')
 
 const token = () => randomBytes(32).toString('base64url') // 43 chars, opaque
 
-function options(redis: RespClient): RedisStoreOptions {
-  return { redis, namespace: NAMESPACE, encryptionKey, sessionBindingKey }
+function options(redis: RespClient, minReplicas = 0): RedisStoreOptions {
+  return {
+    redis, namespace: NAMESPACE, encryptionKey, sessionBindingKey,
+    consumeAck: { minReplicas, timeoutMs: minReplicas ? 500 : 100 },
+  }
 }
 
 function issuance(nonce: string, session = 'session-A') {
@@ -99,8 +103,8 @@ function vpTx(state: string): OpenId4VpTransaction {
   }
 }
 
-const vpStore = (redis: RespClient) =>
-  new RedisOpenId4VpTransactionStore({ ...options(redis), resolveIssuerKey: () => issuerPublicKey })
+const vpStore = (redis: RespClient, minReplicas = 0) =>
+  new RedisOpenId4VpTransactionStore({ ...options(redis, minReplicas), resolveIssuerKey: () => issuerPublicKey })
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -231,6 +235,7 @@ suite(`real redis-server ${AVAILABLE ? redisVersion() : '(not installed)'}`, () 
     test('AOF appendfsync always: consumed state stays consumed, unconsumed state survives', async () => {
       const aof = ['--appendonly', 'yes', '--appendfsync', 'always']
       const first = await redisWith(aof)
+      await expect(assertRedisDurabilityConfig(first.client)).resolves.toBeUndefined()
       const store = vpStore(first.client)
       const consumed = token()
       const kept = token()
@@ -247,8 +252,12 @@ suite(`real redis-server ${AVAILABLE ? redisVersion() : '(not installed)'}`, () 
       expect(await after.take(kept)).toBeDefined() // proves the data dir really was reloaded
     }, 30_000)
 
-    test('KNOWN UNSAFE: RDB-only persistence resurrects a consumed one-time state after a crash', async () => {
+    test('UNSAFE CONFIGURATION (now refused at startup): RDB-only persistence resurrects a consumed state', async () => {
       const first = await redisWith() // appendonly no
+      await expect(assertRedisDurabilityConfig(first.client)).rejects.toThrow('Unsafe Redis config: appendonly=no')
+      await expect(assertRedisDurabilityConfig((await redisWith(['--appendonly', 'yes'])).client))
+        .rejects.toThrow('appendfsync=everysec')
+      // Why the guard exists: if it were bypassed, the replay below happens.
       const store = vpStore(first.client)
       const state = token()
       await store.save(vpTx(state))
@@ -277,7 +286,7 @@ suite(`real redis-server ${AVAILABLE ? redisVersion() : '(not installed)'}`, () 
       return { primary, proxy, replica }
     }
 
-    test('KNOWN UNSAFE: async replication + failover resurrects a consumed state (replay accepted twice)', async () => {
+    test('UNSAFE CONFIGURATION: minReplicas 0 with replica failover resurrects a consumed state (accepted twice)', async () => {
       const { primary, proxy, replica } = await primaryWithReplica()
       const state = token()
       await vpStore(primary.client).save(vpTx(state))
@@ -292,6 +301,44 @@ suite(`real redis-server ${AVAILABLE ? redisVersion() : '(not installed)'}`, () 
       expect(await replica.client.sendCommand(['REPLICAOF', 'NO', 'ONE'])).toBe('OK') // failover
       // REPLAY: the promoted replica still holds the consumed state.
       expect(await vpStore(replica.client).take(state)).toBeDefined()
+    }, 30_000)
+
+    test('consumeAck gate: resurrected state on a promoted primary is accepted exactly once after a replica re-attaches', async () => {
+      const { primary, proxy, replica } = await primaryWithReplica()
+      const state = token()
+      await vpStore(primary.client, 1).save(vpTx(state))
+      expect(await primary.client.sendCommand(['WAIT', '1', '5000'])).toBe(1)
+
+      proxy.frozen = true
+      await expect(vpStore(primary.client, 1).take(state)).rejects.toThrow('not acknowledged') // 0 acceptances
+      await primary.server.crash()
+      await replica.client.sendCommand(['REPLICAOF', 'NO', 'ONE'])
+      // The promoted replica still holds the state the old primary consumed
+      // (resurrection). It was never accepted, so one acceptance is still allowed.
+      const fresh = await redisWith(['--replicaof', '127.0.0.1', String(replica.server.port)])
+      await waitFor(async () => {
+        const info = await fresh.client.sendCommand(['INFO', 'replication']) as string
+        return info.includes('master_link_status:up')
+      }, 15_000, 'new replica link up')
+      // Liveness precondition only: wait until the new replica really acknowledges
+      // writes. If it does not, the gate rejects (0 acceptances), which is safe.
+      await waitFor(async () => {
+        await replica.client.sendCommand(['SET', NAMESPACE + ':probe', '1', 'PX', '5000'])
+        return (await replica.client.sendCommand(['WAIT', '1', '1000'])) === 1
+      }, 15_000, 'new replica acknowledging writes')
+
+      const results = await Promise.allSettled([1, 2, 3].map(() => vpStore(replica.client, 1).take(state)))
+      const accepted = results.filter(r => r.status === 'fulfilled' && r.value !== undefined)
+      expect(accepted).toHaveLength(1) // first and only acceptance across the whole failover
+      expect(await vpStore(replica.client, 1).take(state)).toBeUndefined()
+    }, 30_000)
+
+    test('consumeAck gate accepts when a healthy replica acknowledges', async () => {
+      const { primary } = await primaryWithReplica()
+      const state = token()
+      await vpStore(primary.client, 1).save(vpTx(state))
+      expect(await vpStore(primary.client, 1).take(state)).toBeDefined()
+      expect(await vpStore(primary.client, 1).take(state)).toBeUndefined()
     }, 30_000)
 
     test('when the consume is acknowledged by WAIT before the primary dies, the promoted replica does not resurrect it', async () => {

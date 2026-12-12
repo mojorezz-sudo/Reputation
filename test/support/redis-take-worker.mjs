@@ -16,7 +16,10 @@ const sessionBindingKey = await crypto.subtle.importKey(
   'raw', hex(env.MAC_KEY_HEX), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
 )
 const redis = await RespClient.connect(Number(env.REDIS_PORT))
-const base = { redis, namespace: env.NAMESPACE, encryptionKey, sessionBindingKey }
+const base = {
+  redis, namespace: env.NAMESPACE, encryptionKey, sessionBindingKey,
+  consumeAck: { minReplicas: 0, timeoutMs: 100 }, // single node in the race tests
+}
 
 process.send({ ready: true })
 process.on('message', async msg => {

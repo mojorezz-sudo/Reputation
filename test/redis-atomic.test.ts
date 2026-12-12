@@ -5,6 +5,7 @@ import {
   RedisIssuanceSessionStore,
   RedisOpenId4VpTransactionStore,
   RedisVerifiedPresentationStore,
+  assertRedisDurabilityConfig,
   type RedisAtomicClient,
   type RedisStoreOptions,
 } from '../src/storage/redis-atomic.js'
@@ -31,6 +32,11 @@ class FakeRedis implements RedisAtomicClient {
   readonly history: string[][] = []
   down = false
   clock = NOW
+  /** Replicas that acknowledge WAIT; an Error makes WAIT fail. */
+  acks: number | Error = 0
+  config: Record<string, string> = {
+    appendonly: 'yes', appendfsync: 'always', 'maxmemory-policy': 'noeviction',
+  }
   async sendCommand(command: readonly string[]): Promise<unknown> {
     this.history.push([...command])
     if (this.down) throw new Error('Redis network unavailable')
@@ -57,6 +63,14 @@ class FakeRedis implements RedisAtomicClient {
       this.values.delete(redisKey)
       return entry.value
     }
+    if (op === 'WAIT') {
+      if (this.acks instanceof Error) throw this.acks
+      return Math.min(this.acks, Number(command[1]))
+    }
+    if (op === 'CONFIG' && command[1] === 'GET') {
+      const name = command[2]!
+      return name in this.config ? [name, this.config[name]] : []
+    }
     throw new Error('Unexpected Redis command ' + op)
   }
 }
@@ -68,7 +82,12 @@ function config(client: FakeRedis): RedisStoreOptions {
     encryptionKey,
     sessionBindingKey,
     clock: () => client.clock,
+    consumeAck: { minReplicas: 0, timeoutMs: 100 },
   }
+}
+
+function replicated(client: FakeRedis, minReplicas = 1): RedisStoreOptions {
+  return { ...config(client), consumeAck: { minReplicas, timeoutMs: 250 } }
 }
 
 function issuance() {
@@ -304,5 +323,67 @@ describe('Redis distributed atomic adapter command contracts', () => {
     await expect(new RedisAtomicEnvelope(config(redis)).take('vp', '../raw-token'))
       .rejects.toThrow('nonce/state')
     expect(redis.history).toHaveLength(0)
+  })
+})
+
+describe('consume acknowledgement gate and durability guard (ADR 0013)', () => {
+  test('consume is accepted only after the required replicas acknowledge it', async () => {
+    const redis = new FakeRedis()
+    redis.acks = 2
+    const store = new RedisIssuanceSessionStore(replicated(redis, 2))
+    await store.save(issuance())
+    expect((await store.take(NONCE, 'session-A'))?.verifiedOwnership.address).toBe(WALLET)
+    expect(redis.history.at(-1)).toEqual(['WAIT', '2', '250'])
+  })
+
+  test('missing or failed acknowledgement rejects and never allows a second acceptance', async () => {
+    for (const acks of [0, new Error('connection lost')]) {
+      const redis = new FakeRedis()
+      redis.acks = acks
+      const store = new RedisIssuanceSessionStore(replicated(redis))
+      await store.save(issuance())
+      await expect(store.take(NONCE, 'session-A')).rejects.toThrow('not acknowledged')
+      // Already deleted on the primary: a retry cannot succeed either.
+      redis.acks = 1
+      expect(await store.take(NONCE, 'session-A')).toBeUndefined()
+    }
+  })
+
+  test('no WAIT is sent when nothing was consumed (unknown state or wrong session)', async () => {
+    const redis = new FakeRedis()
+    const store = new RedisIssuanceSessionStore(replicated(redis))
+    await store.save(issuance())
+    expect(await store.take('d'.repeat(43), 'session-A')).toBeUndefined()
+    expect(await store.take(NONCE, 'session-attacker')).toBeUndefined()
+    expect(redis.history.some(c => c[0] === 'WAIT')).toBe(false)
+  })
+
+  test('consumeAck policy is mandatory and bounded', () => {
+    const redis = new FakeRedis()
+    const { consumeAck: _omit, ...withoutAck } = config(redis)
+    for (const bad of [
+      withoutAck,
+      { ...config(redis), consumeAck: { minReplicas: -1, timeoutMs: 100 } },
+      { ...config(redis), consumeAck: { minReplicas: 1.5, timeoutMs: 100 } },
+      { ...config(redis), consumeAck: { minReplicas: 1, timeoutMs: 0 } },
+      { ...config(redis), consumeAck: { minReplicas: 1, timeoutMs: 60_000 } },
+    ]) {
+      expect(() => new RedisAtomicEnvelope(bad as RedisStoreOptions)).toThrow('consumeAck')
+    }
+  })
+
+  test('durability guard accepts AOF always + noeviction and rejects anything weaker', async () => {
+    const redis = new FakeRedis()
+    await expect(assertRedisDurabilityConfig(redis)).resolves.toBeUndefined()
+    for (const [name, value] of [
+      ['appendonly', 'no'], ['appendfsync', 'everysec'], ['maxmemory-policy', 'allkeys-lru'],
+    ] as const) {
+      const weak = new FakeRedis()
+      weak.config[name] = value
+      await expect(assertRedisDurabilityConfig(weak)).rejects.toThrow('Unsafe Redis config: ' + name)
+    }
+    const disabled = new FakeRedis()
+    disabled.down = true
+    await expect(assertRedisDurabilityConfig(disabled)).rejects.toThrow('Cannot verify')
   })
 })

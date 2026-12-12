@@ -18,6 +18,20 @@ export type RedisStoreOptions = Readonly<{
   /** Independent non-extractable HMAC-SHA256 session-binding key. */
   sessionBindingKey: CryptoKey
   clock?: () => number
+  /**
+   * REQUIRED, explicit consume-acknowledgement policy (ADR 0012/0013).
+   *
+   * After a one-time state is consumed on the primary, the store issues
+   * `WAIT minReplicas timeoutMs`. If fewer replicas acknowledge, the consume is
+   * treated as NOT durable and the request is REJECTED (fail closed): the state
+   * is already gone on the primary, so the caller must restart the flow, and a
+   * replica that missed the delete never yields a SECOND acceptance.
+   *
+   * minReplicas = 0 is only for a single-node deployment verified with
+   * assertRedisDurabilityConfig (AOF appendfsync always, noeviction). With any
+   * replica-based failover, 0 is a known replay risk (ADR 0012 test 10).
+   */
+  consumeAck: Readonly<{ minReplicas: number; timeoutMs: number }>
 }>
 const CONSUME_FOR_SESSION = [
   "local value = redis.call('GET', KEYS[1])",
@@ -29,6 +43,8 @@ const CONSUME_FOR_SESSION = [
   "return value",
 ].join('\n')
 const MAX_TTL = 10 * 60_000
+const MAX_ACK_TIMEOUT = 5_000
+const MAX_ACK_REPLICAS = 16
 const MAX_PLAINTEXT = 8192
 const MAX_ENVELOPE = 20_000
 const encoder = new TextEncoder()
@@ -43,6 +59,8 @@ export class RedisAtomicEnvelope {
   readonly #clock: () => number
   readonly #encryptionKey: CryptoKey
   readonly #bindingKey: CryptoKey
+  readonly #ackReplicas: number
+  readonly #ackTimeout: number
 
   constructor(options: RedisStoreOptions) {
     if (!/^[a-zA-Z0-9:_-]{3,80}$/.test(options.namespace)) {
@@ -64,6 +82,15 @@ export class RedisAtomicEnvelope {
         !binding.usages.includes('sign')) {
       throw new Error('Redis storage requires nonextractable AES-256-GCM and HMAC-SHA256 keys')
     }
+    const ack = options.consumeAck
+    if (!ack || !Number.isSafeInteger(ack.minReplicas) ||
+        ack.minReplicas < 0 || ack.minReplicas > MAX_ACK_REPLICAS ||
+        !Number.isSafeInteger(ack.timeoutMs) ||
+        ack.timeoutMs < 1 || ack.timeoutMs > MAX_ACK_TIMEOUT) {
+      throw new Error('Redis storage requires an explicit consumeAck policy')
+    }
+    this.#ackReplicas = ack.minReplicas
+    this.#ackTimeout = ack.timeoutMs
     this.#encryptionKey = options.encryptionKey
     this.#bindingKey = options.sessionBindingKey
     this.#client = options.redis
@@ -131,6 +158,22 @@ export class RedisAtomicEnvelope {
     if (answer === null || answer === false) return undefined
     if (typeof answer !== 'string' || answer.length > MAX_ENVELOPE) {
       throw new Error('Corrupt Redis response')
+    }
+    // The state is now deleted on the primary. Accept it only once the delete
+    // is acknowledged by the required replicas; otherwise reject (fail closed).
+    if (this.#ackReplicas > 0) {
+      let acked: unknown
+      try {
+        acked = await this.#client.sendCommand([
+          'WAIT', String(this.#ackReplicas), String(this.#ackTimeout),
+        ])
+      } catch {
+        throw new Error('Consume not acknowledged by replicas; rejected')
+      }
+      if (typeof acked !== 'number' || !Number.isSafeInteger(acked) ||
+          acked < this.#ackReplicas) {
+        throw new Error('Consume not acknowledged by replicas; rejected')
+      }
     }
     const envelope: unknown = JSON.parse(answer)
     if (!object(envelope) || envelope.v !== 1 ||
@@ -303,6 +346,43 @@ export class RedisOpenId4VpTransactionStore implements OpenId4VpTransactionStore
         methodologyVersion: v.policy.methodologyVersion,
         requiredThresholdDate: v.policy.requiredThresholdDate,
       },
+    }
+  }
+}
+
+function configValue(reply: unknown, name: string): string {
+  // RESP2: [name, value]; RESP3 map clients may return an object.
+  if (Array.isArray(reply) && reply.length === 2 && reply[0] === name &&
+      typeof reply[1] === 'string') return reply[1]
+  if (object(reply) && typeof reply[name] === 'string') return reply[name] as string
+  throw new Error('Unreadable Redis config ' + name)
+}
+
+/**
+ * Startup guard (ADR 0013). Fails closed unless the server persists every
+ * write before acknowledging it and never evicts replay state:
+ *   appendonly yes, appendfsync always, maxmemory-policy noeviction.
+ * RDB-only persistence can resurrect a consumed one-time state after a crash
+ * (ADR 0012 test 9). If CONFIG is disabled (common on managed Redis), this
+ * throws; verify the equivalent guarantees with the provider instead and do
+ * not bypass the check silently.
+ */
+export async function assertRedisDurabilityConfig(client: RedisAtomicClient): Promise<void> {
+  const required: ReadonlyArray<readonly [string, string]> = [
+    ['appendonly', 'yes'],
+    ['appendfsync', 'always'],
+    ['maxmemory-policy', 'noeviction'],
+  ]
+  for (const [name, want] of required) {
+    let reply: unknown
+    try {
+      reply = await client.sendCommand(['CONFIG', 'GET', name])
+    } catch {
+      throw new Error('Cannot verify Redis durability config: ' + name)
+    }
+    const got = configValue(reply, name)
+    if (got !== want) {
+      throw new Error('Unsafe Redis config: ' + name + '=' + got + ' (require ' + want + ')')
     }
   }
 }
