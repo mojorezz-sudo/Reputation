@@ -133,9 +133,20 @@ describe('OnchainAge credential issuance', () => {
     const verified = await jwtVerify(
       result.credential.value,
       setup.issuerPublicKey,
-      { issuer: ISSUER },
+      // Verify at the fixture's own clock so the test is deterministic.
+      // Expiry enforcement is asserted separately below; do not remove it.
+      { issuer: ISSUER, currentDate: NOW },
     )
     expect(verified.protectedHeader.typ).toBe('vc+jwt')
+
+    // Guard: the same credential must still be rejected once it has expired.
+    const afterExpiry = new Date(Date.parse(String(verified.payload.validUntil)) + 1_000)
+    await expect(
+      jwtVerify(result.credential.value, setup.issuerPublicKey, {
+        issuer: ISSUER,
+        currentDate: afterExpiry,
+      }),
+    ).rejects.toMatchObject({ code: 'ERR_JWT_EXPIRED', claim: 'exp' })
 
     const payload = verified.payload
     expect(payload.iss).toBe(ISSUER)
