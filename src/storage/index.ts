@@ -1,5 +1,6 @@
 export {
   RedisAtomicEnvelope,
+  assertRedisDurabilityConfig,
   RedisIssuanceSessionStore,
   RedisOpenId4VpTransactionStore,
   RedisVerifiedPresentationStore,
