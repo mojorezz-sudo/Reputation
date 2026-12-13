@@ -13,7 +13,7 @@ import {
   presentOnchainAgeSdJwtVc,
 } from '../src/credentials/sd-jwt-vc.js'
 import { InMemoryIssuedCredentialRegistry } from '../src/issuance/index.js'
-import { InMemoryDerivedCredentialStatusRegistry } from '../src/credentials/derived-status.js'
+import { InMemoryStatusListIssuer, TokenStatusListChecker } from '../src/status/token-status-list.js'
 import {
   createAttestedOpenId4VpRequest,
   createEncryptedDirectPostResponse,
@@ -44,7 +44,18 @@ async function fixture() {
   const holderJwk = await exportJWK(holder.publicKey)
   const encJwk = { ...await exportJWK(enc.publicKey), kid: 'enc-1', alg: 'ECDH-ES', use: 'enc' }
   const sourceRegistry = new InMemoryIssuedCredentialRegistry()
-  const credentialRegistry = new InMemoryDerivedCredentialStatusRegistry(sourceRegistry)
+  const statusKeys = await generateKeyPair('ES256')
+  const statusList = new InMemoryStatusListIssuer({
+    uri: ISSUER + '/status/1', issuer: ISSUER, kid: KID + '#status',
+    privateKey: statusKeys.privateKey, ttlSeconds: 300, validitySeconds: 3600,
+  })
+  const statusChecker = new TokenStatusListChecker({
+    trustedIssuer: ISSUER,
+    statusListKeys: new Map([[KID + '#status', statusKeys.publicKey]]),
+    allowedUriPrefix: ISSUER + '/status/',
+    fetchToken: async () => statusList.signToken(NOW),
+    clock: () => NOW.getTime(),
+  })
 
   const model: OnchainAgeCredential = {
     '@context': [VC_V2_CONTEXT, REPUTATION_VC_CONTEXT],
@@ -86,7 +97,7 @@ async function fixture() {
     issuerPrivateKey: issuer.privateKey,
     issuerPublicKey: issuer.publicKey,
     sourceStatusChecker: sourceRegistry,
-    newStatusRegistry: credentialRegistry,
+    statusList,
     now: NOW,
   })
   const verifierAttestationJwt = await issueTestVerifierAttestation({
@@ -137,14 +148,14 @@ async function fixture() {
   const results = new InMemoryVerifiedPresentationStore()
   const processor = new OpenId4VpDirectPostProcessor({
     transactions, results,
-    statusChecker: credentialRegistry,
+    statusChecker,
     decryptionKey: enc.privateKey,
     encryptionKeyId: 'enc-1',
     trustedContinuationUri: CONTINUATION,
     clock: () => new Date(NOW),
   })
   return {
-    holder, credential, credentialRegistry, sourceRegistry, transactions, requests, walletView,
+    holder, credential, statusList, sourceRegistry, transactions, requests, walletView,
     proof, response, processor, results, issuer, enc, verifierAttestationJwt, verifier, attestor,
   }
 }
@@ -232,7 +243,7 @@ describe('SD-JWT VC connected to actual signed OpenID4VP transaction', () => {
 
   test('replay protection cannot bypass a later source-credential revocation', async () => {
     const x = await fixture()
-    await x.sourceRegistry.revoke(ORIGINAL_ID)
+    await x.statusList.revoke(ORIGINAL_ID) // source revocation cascades via lineage
     expect(await x.processor.processForm(x.response)).toMatchObject({
       status: 'unverifiable', reason: 'credential_revoked',
     })
@@ -240,7 +251,7 @@ describe('SD-JWT VC connected to actual signed OpenID4VP transaction', () => {
 
   test('revoked SD-JWT VC is rejected even if holder proof remains valid', async () => {
     const x = await fixture()
-    await x.credentialRegistry.revoke(x.credential.privateCredentialId)
+    await x.statusList.revoke(x.credential.privateCredentialId)
     expect(await x.processor.processForm(x.response)).toMatchObject({
       status: 'unverifiable', reason: 'credential_revoked',
     })

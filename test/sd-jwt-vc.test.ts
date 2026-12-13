@@ -23,7 +23,10 @@ import {
   type SdJwtOnchainAgePolicy,
 } from '../src/credentials/sd-jwt-vc.js'
 import { InMemoryIssuedCredentialRegistry } from '../src/issuance/index.js'
-import { InMemoryDerivedCredentialStatusRegistry } from '../src/credentials/derived-status.js'
+import {
+  InMemoryStatusListIssuer,
+  TokenStatusListChecker,
+} from '../src/status/token-status-list.js'
 
 const NOW = new Date('2026-11-06T20:00:00.000Z')
 const ISSUER = 'https://issuer.reputation.test'
@@ -32,12 +35,32 @@ const AUDIENCE = 'verifier_attestation:verifier.example'
 const NONCE = 'n'.repeat(43)
 const THRESHOLD = '2024-11-01T00:00:00.000Z'
 const ORIGINAL_ID = 'urn:uuid:00000000-0000-4000-8000-000000000001'
+const STATUS_URI = 'https://issuer.reputation.test/status/1'
+const STATUS_KID = 'https://issuer.reputation.test/keys/status-1'
+const STATUS_TTL = 300
 
 async function setup() {
   const issuerKeys = await generateKeyPair('ES256', { extractable: true })
   const holderKeys = await generateKeyPair('ES256', { extractable: true })
   const sourceRegistry = new InMemoryIssuedCredentialRegistry()
-  const newRegistry = new InMemoryDerivedCredentialStatusRegistry(sourceRegistry)
+  const statusKeys = await generateKeyPair('ES256')
+  const statusList = new InMemoryStatusListIssuer({
+    uri: STATUS_URI, issuer: ISSUER, kid: STATUS_KID, privateKey: statusKeys.privateKey,
+    ttlSeconds: STATUS_TTL, validitySeconds: 3600,
+  })
+  // The verifier's status clock is separate so tests can let the cache expire.
+  const clock = { now: NOW.getTime() }
+  const statusChecker = new TokenStatusListChecker({
+    trustedIssuer: ISSUER,
+    statusListKeys: new Map([[STATUS_KID, statusKeys.publicKey]]),
+    allowedUriPrefix: 'https://issuer.reputation.test/status/',
+    fetchToken: async uri => {
+      expect(uri).toBe(STATUS_URI)
+      return statusList.signToken(new Date(clock.now))
+    },
+    clock: () => clock.now,
+  })
+  const afterCacheExpiry = () => { clock.now += (STATUS_TTL + 1) * 1000 }
   const model: OnchainAgeCredential = {
     '@context': [VC_V2_CONTEXT, REPUTATION_VC_CONTEXT],
     type: ['VerifiableCredential', ONCHAIN_AGE_CREDENTIAL_TYPE],
@@ -83,7 +106,7 @@ async function setup() {
     issuerPublicKey: issuerKeys.publicKey,
     issuerPrivateKey: issuerKeys.privateKey,
     sourceStatusChecker: sourceRegistry,
-    newStatusRegistry: newRegistry,
+    statusList,
     now: NOW,
   })
   const policy: SdJwtOnchainAgePolicy = {
@@ -95,7 +118,7 @@ async function setup() {
     chainId: 1,
     methodologyVersion: 'onchain-age/0.1.0',
     requiredThresholdDate: THRESHOLD,
-    statusChecker: newRegistry,
+    statusChecker,
     now: NOW,
   }
   const presentation = await presentOnchainAgeSdJwtVc({
@@ -106,7 +129,7 @@ async function setup() {
     now: NOW,
   })
   return {
-    issuerKeys, holderKeys, sourceRegistry, newRegistry, credential,
+    issuerKeys, holderKeys, sourceRegistry, statusList, statusChecker, afterCacheExpiry, credential,
     native, model, presentation, policy,
   }
 }
@@ -260,7 +283,7 @@ describe('RFC9901 SD-JWT VC draft-25 proof of concept', () => {
       issuerPublicKey: x.issuerKeys.publicKey,
       issuerPrivateKey: otherSigningKey.privateKey,
       sourceStatusChecker: x.sourceRegistry,
-      newStatusRegistry: x.newRegistry,
+      statusList: x.statusList,
       now: NOW,
     })).rejects.toThrow()
   })
@@ -275,15 +298,18 @@ describe('RFC9901 SD-JWT VC draft-25 proof of concept', () => {
       issuerPublicKey: x.issuerKeys.publicKey,
       issuerPrivateKey: x.issuerKeys.privateKey,
       sourceStatusChecker: x.sourceRegistry,
-      newStatusRegistry: x.newRegistry,
+      statusList: x.statusList,
       now: NOW,
     })).rejects.toThrow('Source credential revoked')
   })
 
-  test('revoking the source invalidates an already-issued derived credential', async () => {
+  test('revoking the source invalidates an already-issued derived credential via the status list', async () => {
     const x = await setup()
     expect((await verifyOnchainAgeSdJwtVc(x.presentation, x.policy)).status).toBe('satisfied')
-    await x.sourceRegistry.revoke(ORIGINAL_ID)
+    expect(await x.statusList.revoke(ORIGINAL_ID)).toBe(true) // cascades to derived credentials
+    // Within ttl the verifier may still use its cached list: bounded staleness.
+    expect((await verifyOnchainAgeSdJwtVc(x.presentation, x.policy)).status).toBe('satisfied')
+    x.afterCacheExpiry()
     expect(await verifyOnchainAgeSdJwtVc(x.presentation, x.policy)).toMatchObject({
       status: 'unverifiable', reason: 'credential_revoked',
     })
@@ -292,7 +318,8 @@ describe('RFC9901 SD-JWT VC draft-25 proof of concept', () => {
   test('new credential can be revoked independently from original', async () => {
     const x = await setup()
     expect((await verifyOnchainAgeSdJwtVc(x.presentation, x.policy)).status).toBe('satisfied')
-    expect(await x.newRegistry.revoke(x.credential.privateCredentialId)).toBe(true)
+    expect(await x.statusList.revoke(x.credential.privateCredentialId)).toBe(true)
+    x.afterCacheExpiry()
     expect(await verifyOnchainAgeSdJwtVc(x.presentation, x.policy)).toMatchObject({
       status: 'unverifiable', reason: 'credential_revoked',
     })
@@ -338,7 +365,7 @@ describe('RFC9901 SD-JWT VC draft-25 proof of concept', () => {
       issuerPublicKey: x.issuerKeys.publicKey,
       issuerPrivateKey: x.issuerKeys.privateKey,
       sourceStatusChecker: x.sourceRegistry,
-      newStatusRegistry: x.newRegistry,
+      statusList: x.statusList,
       now: NOW,
     })
     expect(next.issuerSignedJwt).not.toBe(x.credential.issuerSignedJwt)
