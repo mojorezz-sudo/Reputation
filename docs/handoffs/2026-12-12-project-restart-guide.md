@@ -4,7 +4,7 @@
 **Repository:** https://github.com/mojorezz-sudo/Reputation  
 **Default branch:** \`main\`  
 **Status:** research/prototype. No production deployment, external-wallet certification or independent security audit.  
-**Purpose of this file:** allow a new ChatGPT conversation or developer to resume the project without relying on chat history.
+**Purpose of this file:** allow a new assistant conversation or developer to resume the project without relying on chat history.
 
 > Source of truth for code is GitHub. This guide maps the implementation and records the decisions and unresolved risks. Never infer that a code path is production-safe merely because its tests pass.
 
@@ -12,24 +12,32 @@
 
 ## 0. Start here — current exact GitHub state
 
-| Item | State | Link |
+**Updated 2026-12-12 (afternoon):** all Sprint 2 work is merged into `main` with merge commits (no squash). There are no open pull requests. `main` is a **research trunk**, not a deployment: no production environment exists.
+
+| Item | State |
+|---|---|
+| Repository | Public, default branch `main` |
+| `main` head after merges | `5c45359` (merge of PR #24) |
+| CI on that head | SUCCESS — jobs `test` and `real-redis` ([run 48974972692](https://github.com/mojorezz-sudo/Reputation/actions/runs/48974972692)); locally typecheck OK and 198/198 tests with real Redis |
+| Open PRs | none |
+| ADRs | 0001–0013, contiguous |
+
+**Merge method rule:** use merge commits for stacked PRs. Squashing a base PR breaks every PR stacked on it.
+
+### Merged pull requests
+
+| PR | Merged | What |
 |---|---|---|
-| Repository | Public, default branch \`main\` | [Reputation](https://github.com/mojorezz-sudo/Reputation) |
-| PR #20 — OpenID4VP signed request / encrypted response | OPEN, DRAFT, base \`main\` | [PR #20](https://github.com/mojorezz-sudo/Reputation/pull/20) |
-| PR #21 — Redis atomic stores / SD-JWT VC | OPEN, DRAFT, base \`sprint-2/openid4vp-attested-direct-post\` (stacked on PR #20) | [PR #21](https://github.com/mojorezz-sudo/Reputation/pull/21) |
-| PR #20 branch | \`sprint-2/openid4vp-attested-direct-post\` | [Branch](https://github.com/mojorezz-sudo/Reputation/tree/sprint-2/openid4vp-attested-direct-post) |
-| PR #20 head | \`1e2ee8c22e88cdc00dfcf5f1838890d422cdb122\` | |
-| PR #21 branch | \`sprint-2/sd-jwt-vc-and-atomic-stores\` | [Branch](https://github.com/mojorezz-sudo/Reputation/tree/sprint-2/sd-jwt-vc-and-atomic-stores) |
-| Last code-bearing/tested head before handoff documentation was added | \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\` | |
-| Current PR #21 branch head | Check the live PR; subsequent commits only add/update this handoff document. | |
-| Latest CI run seen in GitHub | SUCCESS, 176 tests / 17 files, TypeScript typecheck passed; run is from 2026-11-06, not a new run on 2026-12-12 | [Actions run #42291212414](https://github.com/mojorezz-sudo/Reputation/actions/runs/42291212414) |
+| [#15](https://github.com/mojorezz-sudo/Reputation/pull/15) | 2026-11-04 | Holder-bound, single-use verifier proof baseline |
+| [#17](https://github.com/mojorezz-sudo/Reputation/pull/17) | 2026-11-04 | Issuance proof-of-possession, revocable IDs, OpenID4VP/privacy roadmap |
+| [#22](https://github.com/mojorezz-sudo/Reputation/pull/22) | 2026-12-12 | Deterministic VC expiry test; asserts expired credentials are still rejected |
+| [#12](https://github.com/mojorezz-sudo/Reputation/pull/12) | 2026-12-12 | SIWE trusted origin, chain-aware signature verification, clock skew (ADR 0007) |
+| [#20](https://github.com/mojorezz-sudo/Reputation/pull/20) | 2026-12-12 | OpenID4VP signed request + encrypted `direct_post.jwt` pilot (ADR 0010) |
+| [#21](https://github.com/mojorezz-sudo/Reputation/pull/21) | 2026-12-12 | SD-JWT VC + encrypted atomic Redis stores (ADR 0011) |
+| [#23](https://github.com/mojorezz-sudo/Reputation/pull/23) | 2026-12-12 | Real redis-server multi-process, durability and failover tests (ADR 0012) |
+| [#24](https://github.com/mojorezz-sudo/Reputation/pull/24) | 2026-12-12 | Mandatory consume-ack gate + Redis durability guard (ADR 0013) |
 
-**Important dependency:** review/merge PR #20 before considering PR #21 for merge. PR #21 is based on PR #20's branch, not directly on \`main\`. Do not merge either PR or mark either ready without reviewing the blockers in ADR 0010/0011 and issues #13/#14/#16/#18/#19. Re-run all CI on the latest head before further decisions.
-
-### Merged predecessors
-
-- [PR #15](https://github.com/mojorezz-sudo/Reputation/pull/15) — merged 2026-11-04; holder-bound, single-use verifier proof baseline.
-- [PR #17](https://github.com/mojorezz-sudo/Reputation/pull/17) — merged 2026-11-04; issuance proof-of-possession, revocable IDs and OpenID4VP/privacy roadmap.
+Sections 4 and 5 below describe #20 and #21 as they were reviewed; they are now part of `main`.
 
 ### Sprint 1 issues
 
@@ -236,7 +244,7 @@ npm test
 **Head:** \`1e2ee8c22e88cdc00dfcf5f1838890d422cdb122\`  
 **PR:** https://github.com/mojorezz-sudo/Reputation/pull/20  
 **Base:** \`main\`  
-**Status:** OPEN / DRAFT; not merged or deployed.
+**Status:** MERGED into `main` 2026-12-12; not deployed.
 
 ### Changed files
 
@@ -283,7 +291,7 @@ npm test
 **Head:** \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\`  
 **PR:** https://github.com/mojorezz-sudo/Reputation/pull/21  
 **Base:** \`sprint-2/openid4vp-attested-direct-post\` (stacked on PR #20)  
-**Status:** OPEN / DRAFT; not merged or deployed.
+**Status:** MERGED into `main` 2026-12-12; not deployed.
 
 ### Changed files
 
@@ -332,9 +340,13 @@ npm test
 - Credential format is persisted explicitly; unknown/missing format fails closed.
 - Redis unavailability does not silently fall back to process-local state.
 
-### Critical storage caveat
+### Storage status after ADR 0012/0013
 
-Tests use a deterministic fake Redis command model. **No real Redis instance, multiple Node processes, Redis replica/failover, AOF durability, TLS, ACL, load test or KMS rotation has been verified.** Atomic \`GETDEL\`/Lua on a primary does not alone prove that a consumed state cannot reappear after asynchronous replica promotion. A failover can potentially resurrect an accepted nonce unless the chosen durability/consistency strategy prevents it. Treat this as a launch blocker.
+Real `redis-server` tests now run in CI (`real-redis` job, `REQUIRE_REAL_REDIS=1`). Measured on Redis 7.0.15:
+- Atomic consume holds across 8 independent Node processes; wrong session never burns a nonce; outage fails closed; nothing sensitive in plaintext at rest.
+- **Found:** RDB-only restart and async-replication failover could each accept a consumed one-time state twice (ADR 0012).
+- **Fixed (ADR 0013):** `consumeAck {minReplicas, timeoutMs}` is a required store option; after a consume the store issues `WAIT` and rejects the request if replicas do not acknowledge. `assertRedisDurabilityConfig()` refuses servers without `appendonly yes`, `appendfsync always`, `noeviction`. Breaking change: every Redis store must pass `consumeAck`.
+- **Still unverified:** automatic failover (Sentinel/Cluster/managed), `WAITAOF` (Redis ≥ 7.2), TLS/ACL, ambiguous client timeouts, load, KMS rotation. `WAIT` is not strong consistency. Open follow-ups: idempotent durable record of accepted IDs (ADR 0012 option 3) or a transactional store (option 2).
 
 ### Derived revocation caveat
 
@@ -348,31 +360,11 @@ The linked status registry in \`src/credentials/derived-status.ts\` is developme
 
 ## 6. CI / test evidence — interpret carefully
 
-The latest visible GitHub Actions run at the time of this handoff is:
-- Run ID: \`42291212414\`
-- Commit: \`57684b0b94f958438821f519ab96b5dcc0c8b4d7\`
-- Handoff documentation was added in subsequent docs-only commits. No newer CI run was triggered/visible for those docs-only heads; the 176-test result applies to the last code-bearing commit above, not the current branch SHA. Check the live PR head before any code changes.
-- Result: success
-- Reported: 176 tests across 17 test files; TypeScript typecheck passed.
-- Link: https://github.com/mojorezz-sudo/Reputation/actions/runs/42291212414
-
-Additional new test suites include:
-- \`test/sd-jwt-vc.test.ts\`: issuer signature, holder proof, disclosures, wrong key/audience/nonce, policy mismatch, source and derived revocation, status failure and correlation tests.
-- \`test/openid4vp-sd-jwt-integration.test.ts\`: signed request -> wallet proof -> encrypted response -> verifier -> session confirmation, replay, format mismatch, revocation and wrong-session tests.
-- \`test/redis-atomic.test.ts\`: Redis command-model concurrency, TTL, replay, wrong session, tampered ciphertext, weak key rejection, storage outage and no-plaintext checks.
-
-**The 176-test result is a historical CI result on the exact commit above, not proof that the current default branch or an untested later commit is green.** Always rerun CI after rebasing/updating.
-
-### Newly observed CI regression on the current handoff branch (2026-12-11)
-
-- Current branch head at the time checked: `447ea755d3f919aa4be93911fecb816747539e86` (documentation-only commits after the last code-bearing/tested head).
-- Latest run: [Actions run #48900810549](https://github.com/mojorezz-sudo/Reputation/actions/runs/48900810549) — FAILED, 175 passed / 1 failed across 17 files.
-- Failure: `test/onchain-age-credential-issuance.test.ts`, test “issues a direct VC 2.0 vc+jwt without exposing the source wallet or evidence transaction”.
-- Root cause: test fixture `NOW = 2026-11-01T17:00:00Z` issues a credential valid until `2026-11-08T17:00:00Z`; the test then calls `jwtVerify(..., { issuer: ISSUER })` without `currentDate: NOW`. On 2026-12-11 the test correctly sees the fixture JWT as expired.
-- Suggested deterministic test-only correction: pass `currentDate: NOW` to that `jwtVerify` call (or use a time-relative fixture and fixed verifier clock). **Do not weaken the production expiry check or remove `exp` validation.**
-- This is a stale-time test fixture exposed by the passage of time, not evidence that an expired credential should be accepted. Fix and rerun CI before any merge/readiness decision.
-
----
+- `main` at `5c45359`: CI SUCCESS for `test` and `real-redis`; locally typecheck OK and 198 tests across 18 files.
+- The 2026-12-11 CI failure was a stale fixed-date test fixture, fixed in #22 by verifying at the fixture clock and adding a test that the same credential is rejected after expiry. Production expiry checks were never changed; all `jwtVerify` calls in `src/` use an injected clock. A full run with the clock faked to 2030 found no other time-dependent tests.
+- Real-Redis tests spawn their own `redis-server`; locally they skip if the binary is missing unless `REQUIRE_REAL_REDIS=1`.
+- Tests named **UNSAFE CONFIGURATION** deliberately demonstrate replay under `minReplicas: 0` with failover, or RDB-only persistence. They document why the gate and guard exist.
+- Always rerun CI after rebasing/updating; a historical green run is not proof for a later commit.
 
 ## 7. Open security/privacy/production blockers
 
@@ -386,7 +378,7 @@ These issues were open at the 2026-12-12 check:
   - rate limits
   - ERC-1271 smart-account validation; decide/test ERC-6492
   - adversarial origin, URI, chain, expiry, concurrency and RPC-failure tests
-  - Redis failover/durability issue added in PR #21 discussion
+  - Redis failover/durability: measured in ADR 0012, mitigated by the consume-ack gate in ADR 0013; automatic failover and option 2/3 still open
 
 - [#14 Privacy gate: prevent cross-verifier correlation](https://github.com/mojorezz-sudo/Reputation/issues/14)
   - define colluding verifier and issuer/verifier adversaries
@@ -420,7 +412,7 @@ Other relevant:
 
 ### Production gates before any public pilot
 
-1. Real Redis deployment tests with multiple processes, concurrency, network partitions, replica failover, crash immediately after consumption, durability/AOF/WAIT/WAITAOF policy, no-eviction, TLS, ACL, monitoring and idempotent downstream effects.
+1. Redis: multi-process, crash and manual-failover tests and the WAIT gate are DONE (ADR 0012/0013). Still required: automatic failover with the chosen Redis product, WAITAOF, TLS, ACL, monitoring and idempotent downstream effects.
 2. KMS/HSM-backed non-extractable key provisioning, rotation and recovery; verify active records remain readable only during intended lifetime.
 3. Authenticated browser/session architecture, CSRF, session fixation, rate limiting, reverse-proxy origin policy and strict HTTPS.
 4. ERC-1271 for supported smart accounts; clearly reject unsupported wallet classes.
@@ -449,40 +441,13 @@ Figma is connected, but no Figma design is a source-of-truth dependency for the 
 
 ## 9. Next work — recommended order
 
-Do not start by adding another credential primitive. Close the trust and production boundaries first.
+Agreed with the owner 2026-12-12. Product framing: verifiable DeFi reputation (no coin); first customers are most likely airdrop/campaign filtering and DAO access, where verification happens off-chain. On-chain lending needs an on-chain-verifiable form later.
 
-### Step 1 — establish the actual baseline again
-- Fetch PR #20/#21 and current branch heads.
-- Check whether either PR changed/merged since this handoff.
-- Re-run \`npm ci\`, \`npm run typecheck\`, \`npm test\` and GitHub Actions on the latest head.
-- Review PR #20 diff and ADR 0010 first; then PR #21 and ADR 0011.
-- Revalidate current OpenID4VP and SD-JWT VC standards/draft version.
-
-### Step 2 — Redis reality testing
-- Bring up real Redis >=6.2 (prefer currently supported stable Redis) in CI/test environment.
-- Run two independent Node processes against the same Redis.
-- Inject failover immediately after successful \`GETDEL\`/Lua consume; prove consumed state cannot resurrect.
-- Test AOF/durability, WAIT/WAITAOF or alternative durable store; document actual guarantees.
-- Add TLS, ACL, no-eviction, timeout-ambiguous-outcome, clock drift and KMS key-rotation tests.
-- If strong replay durability cannot be guaranteed with Redis replication, use a transactional durable database for the security-critical one-time state.
-
-### Step 3 — production privacy revocation
-- Replace development-only parent-JWT map with signed, cacheable status lists.
-- Prototype W3C Bitstring Status List v1.0; include child/parent invalidation without a verifier-specific issuer callback.
-- Test status freshness, list signature/key rotation, cache staleness and metadata leakage.
-
-### Step 4 — wallet interoperability and unlinkability
-- Use at least two independently implemented wallets.
-- Run official OpenID conformance tests.
-- Compare repeated credential, pairwise holder keys, batch credentials and a mature anonymous/ZK credential option.
-- Do not claim unlinkability until colluding-verifier tests pass under a documented threat model.
-
-### Step 5 — then add LendingHistory
-- Aave V3 Ethereum Core first, behind its own versioned provider/adapter.
-- Do not mix LendingHistory semantics into OnchainAge.
-- Design abuse controls for wash activity, circular flows, flash loans, short-lived capital, protocol upgrades and incomplete event indexing.
-
----
+1. **Privacy-preserving revocation status.** Replace the development-only parent-JWT map (`src/credentials/derived-status.ts`) with signed, independently cacheable W3C Bitstring Status List v1.0; child/parent invalidation without verifier-specific issuer callbacks; test freshness, list signature/key rotation, cache staleness and metadata leakage.
+2. **LendingHistory with Aave V3 Ethereum Core**, behind its own versioned adapter. Do not mix into OnchainAge. Abuse controls: wash activity, circular flows, flash loans, short-lived capital, protocol upgrades, incomplete event indexing.
+3. **One end-to-end pilot flow for a DAO**: e.g. prove "used DeFi for at least a year and never liquidated" to gain access. Show it to real protocols/DAOs.
+4. **Legal review in parallel (no code):** Swedish kreditupplysningslag (permit from IMY for credit-information activity) and GDPR before charging anyone. Keep the boundary: the issuer attests facts; protocols make credit decisions.
+5. After the pilot: two independent OpenID4VP wallets + conformance suite; correlation/unlinkability evaluation before any ZK or unlinkability claim; Redis follow-ups from section 5.
 
 ## 10. Rules for the next assistant / developer
 
@@ -503,15 +468,13 @@ Do not start by adding another credential primitive. Close the trust and product
 
 ## 11. Copy/paste prompt to resume in a new conversation
 
-Paste this into a new ChatGPT conversation:
-
-> We are continuing Project On-chain Reputation. Read the full handoff at https://github.com/mojorezz-sudo/Reputation/blob/sprint-2/sd-jwt-vc-and-atomic-stores/docs/handoffs/2026-12-12-project-restart-guide.md and inspect the live repository/PRs before changing anything.
+> We are continuing Project On-chain Reputation: verifiable, privacy-preserving DeFi reputation credentials (no coin). Read the full handoff at https://github.com/mojorezz-sudo/Reputation/blob/main/docs/handoffs/2026-12-12-project-restart-guide.md and inspect the live repository before changing anything.
 >
-> Repository: https://github.com/mojorezz-sudo/Reputation. PR #20 is the OpenID4VP signed-request/encrypted direct_post.jwt pilot (draft, base main). PR #21 is SD-JWT VC + encrypted Redis atomic replay storage (draft, stacked on PR #20). The last code-bearing commit 57684b0b94f958438821f519ab96b5dcc0c8b4d7 passed 176 tests / 17 files and typecheck on 2026-11-06; subsequent commits only update this handoff document. Check the live branch head and rerun CI before any code change.
+> All Sprint 2 work (PRs #12, #20, #21, #22, #23, #24) was merged into `main` on 2026-12-12 with merge commits; `main` at `5c45359` passed CI (`test` + `real-redis`) and 198 tests. `main` is a research trunk, not a deployment. Check the live branch head, open PRs, issues #13/#14/#16/#18/#19 and Actions first.
 >
-> Be a rigorous security/privacy engineering partner. Do actual work, verify every write/test, don't invent progress. Keep issuance PoP and presentation nonce/audience as separate layers. Keep verifier client_id, redirect/response URI and transport audience separate; never use redirect_uri as the attested client identifier. Do not merge or deploy without explicit approval. Prioritize real Redis failover/durability tests, KMS key lifecycle, privacy-preserving status lists, and two independent OpenID4VP wallet/conformance tests before claiming production readiness. SD-JWT selective disclosure is not ZK or unlinkability. Do not add LendingHistory until these boundaries are addressed.
+> Be a rigorous security/privacy engineering partner. Do actual work, verify every change and test, report honestly what is and is not done. Keep issuance PoP and presentation nonce/audience separate; keep verifier client_id, response/redirect URI and transport audience separate. SD-JWT selective disclosure is not ZK or unlinkability. Work on feature branches, open draft PRs, record decisions in ADRs, never squash stacked PRs, and do not merge or deploy without explicit approval.
 >
-> Start by checking live PR #20/#21, branch heads, issues #13/#14/#16/#18/#19 and current GitHub Actions; then propose and execute the safest next small step. Keep all code changes on feature branches and document important decisions in ADRs.
+> Next: privacy-preserving revocation status (W3C Bitstring Status List), then LendingHistory (Aave V3), then a DAO pilot flow.
 
 ---
 
