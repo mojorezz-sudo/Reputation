@@ -6,6 +6,8 @@ export type PresentationCorrelationAudit = Readonly<{
   sameHolderPublicKey: boolean
   sameIssuer: boolean
   sameClaimMetadata: boolean
+  /** Same Token Status List (uri, idx): a stable per-credential handle (ADR 0014). */
+  sameStatusListEntry: boolean
   /** Only detects obvious linkability, not subtle correlation via network or attributes. */
   triviallyLinkable: boolean
 }>
@@ -49,12 +51,20 @@ export async function auditJwtPresentationCorrelation(
   const sameSignedCredentialId =
     typeof first.jti === 'string' && first.jti.length > 0 && first.jti === second.jti
 
+  const aRef = record(record(first.status)?.status_list)
+  const bRef = record(record(second.status)?.status_list)
+  const sameStatusListEntry = !!aRef && !!bRef &&
+    typeof aRef.uri === 'string' && aRef.uri === bRef.uri &&
+    typeof aRef.idx === 'number' && aRef.idx === bRef.idx
+
   return {
     exactCredentialReused: firstJwt === secondJwt,
     sameSignedCredentialId,
     sameHolderPublicKey,
     sameIssuer: typeof first.iss === 'string' && first.iss === second.iss,
     sameClaimMetadata: !!aSub && !!bSub && JSON.stringify(aSub) === JSON.stringify(bSub),
-    triviallyLinkable: firstJwt === secondJwt || sameSignedCredentialId || sameHolderPublicKey,
+    sameStatusListEntry,
+    triviallyLinkable: firstJwt === secondJwt || sameSignedCredentialId ||
+      sameHolderPublicKey || sameStatusListEntry,
   }
 }

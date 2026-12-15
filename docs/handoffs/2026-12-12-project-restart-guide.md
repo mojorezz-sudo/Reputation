@@ -296,7 +296,7 @@ npm test
 ### Changed files
 
 - \`docs/adr/0011-sd-jwt-vc-and-atomic-replay-storage.md\`
-- \`src/credentials/derived-status.ts\`
+- \`src/credentials/derived-status.ts\` (removed by ADR 0014; replaced by \`src/status/token-status-list.ts\`)
 - \`src/credentials/sd-jwt-vc.ts\`
 - \`src/openid4vp/interop/index.ts\`
 - \`src/openid4vp/interop/query.ts\`
@@ -350,7 +350,7 @@ Real `redis-server` tests now run in CI (`real-redis` job, `REQUIRE_REAL_REDIS=1
 
 ### Derived revocation caveat
 
-The linked status registry in \`src/credentials/derived-status.ts\` is development-only. It retains source JWTs in memory and checks both child and parent status, so source revocation invalidates already-issued derivatives in tests. It is **not** an appropriate production status architecture because parent lookup can enable issuer tracking and in-memory state is not durable. Evaluate signed, independently cacheable W3C Bitstring Status List v1.0 with privacy-preserving source/derived invalidation, cache freshness and key rotation.
+**Superseded by ADR 0014 (branch `feat/privacy-preserving-status-list`).** SD-JWT VCs now carry a Token Status List reference (`status.status_list = {idx, uri}`); verifiers fetch one signed, shared, compressed list (≥ 131,072 entries, random never-reused indices) and fail closed on any stale, rolled-back, untrusted or malformed list. Source → derived revocation is issuer-side lineage, with no verifier callbacks. Still open: durable atomic issuer store, publication pipeline, W3C Bitstring Status List for the native VC 2.0 credential.
 
 ### ADR
 
@@ -443,7 +443,7 @@ Figma is connected, but no Figma design is a source-of-truth dependency for the 
 
 Agreed with the owner 2026-12-12. Product framing: verifiable DeFi reputation (no coin); first customers are most likely airdrop/campaign filtering and DAO access, where verification happens off-chain. On-chain lending needs an on-chain-verifiable form later.
 
-1. **Privacy-preserving revocation status.** Replace the development-only parent-JWT map (`src/credentials/derived-status.ts`) with signed, independently cacheable W3C Bitstring Status List v1.0; child/parent invalidation without verifier-specific issuer callbacks; test freshness, list signature/key rotation, cache staleness and metadata leakage.
+1. **Privacy-preserving revocation status.** IN PROGRESS: Token Status List for SD-JWT VC implemented in ADR 0014 (draft PR). Remaining: durable atomic issuer store, publication pipeline and key rotation, W3C Bitstring Status List for the native VC 2.0 credential.
 2. **LendingHistory with Aave V3 Ethereum Core**, behind its own versioned adapter. Do not mix into OnchainAge. Abuse controls: wash activity, circular flows, flash loans, short-lived capital, protocol upgrades, incomplete event indexing.
 3. **One end-to-end pilot flow for a DAO**: e.g. prove "used DeFi for at least a year and never liquidated" to gain access. Show it to real protocols/DAOs.
 4. **Legal review in parallel (no code):** Swedish kreditupplysningslag (permit from IMY for credit-information activity) and GDPR before charging anyone. Keep the boundary: the issuer attests facts; protocols make credit decisions.

@@ -9,7 +9,7 @@ import {
   type JWTPayload,
 } from 'jose'
 import type { CredentialStatusChecker } from '../verifier/types.js'
-import type { DerivedCredentialStatusRegistry } from './derived-status.js'
+import { statusClaim, type StatusListIssuer } from '../status/token-status-list.js'
 
 export const SD_JWT_VC_DRAFT_VERSION = 'draft-ietf-oauth-sd-jwt-vc-25' as const
 export const SD_JWT_VC_TYPE = 'https://reputation.example/vct/onchain-age-v0.1' as const
@@ -94,7 +94,12 @@ export async function issueOnchainAgeSdJwtVc(input: {
   issuerPublicKey: CryptoKey
   issuerPrivateKey: CryptoKey
   sourceStatusChecker: CredentialStatusChecker
-  newStatusRegistry: DerivedCredentialStatusRegistry
+  /**
+   * Token Status List issuer (ADR 0014). A random index is allocated for the
+   * new credential and linked to the source credential ID, so revoking the
+   * source invalidates every derived SD-JWT VC without any verifier callback.
+   */
+  statusList: StatusListIssuer
   now: Date
 }): Promise<IssuedSdJwtVc> {
   if (!input.sourceVc2Jwt || input.sourceVc2Jwt.length > MAX_TOKEN_SIZE ||
@@ -145,6 +150,15 @@ export async function issueOnchainAgeSdJwtVc(input: {
   const issued = Math.floor(input.now.getTime() / 1000)
   if (until <= issued) throw new Error('No remaining credential lifetime')
 
+  // Private registry ID: not placed in the token. The status index is
+  // allocated before signing; a failed signature merely leaves an unused
+  // index, which is never reallocated.
+  const credentialId = 'urn:uuid:' + crypto.randomUUID()
+  const status = statusClaim(await input.statusList.allocate({
+    credentialId,
+    parentCredentialId: payload.id,
+  }))
+
   const issuerJwt = await new SignJWT({
     vct: SD_JWT_VC_TYPE,
     primitive: 'OnchainAge',
@@ -153,6 +167,7 @@ export async function issueOnchainAgeSdJwtVc(input: {
     cnf: { jwk: confirmation.jwk },
     _sd_alg: 'sha-256',
     _sd: [age.digest, provider.digest],
+    status,
   })
     .setProtectedHeader({ typ: 'dc+sd-jwt', alg: 'ES256', kid: input.issuerKid })
     .setIssuer(input.issuer)
@@ -169,15 +184,6 @@ export async function issueOnchainAgeSdJwtVc(input: {
     currentDate: input.now,
   })
 
-  // Registry ID is not included in the signed token or presentations.
-  const credentialId = 'urn:uuid:' + crypto.randomUUID()
-  await input.newStatusRegistry.recordDerived({
-    sourceVc2Jwt: input.sourceVc2Jwt,
-    credentialJwt: issuerJwt,
-    issuer: input.issuer,
-    issuerKeyId: input.issuerKid,
-    credentialId,
-  })
   return {
     mediaType: SD_JWT_CREDENTIAL_MEDIA_TYPE,
     issuerSignedJwt: issuerJwt,
