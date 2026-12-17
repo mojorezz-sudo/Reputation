@@ -105,6 +105,14 @@ suite('mainnet smoke: Aave V3 Ethereum Core', () => {
         if (liquidated && repayer) break
       } catch { /* try the next endpoint for discovery */ }
     }
+    if (!liquidated || !repayer) {
+      out('## Discovery failed')
+      for (const ep of endpoints) {
+        out(`- ${ep.stats.name}: ${ep.stats.calls} calls, ${ep.stats.errors} errors`)
+        for (const [kind, count] of Object.entries(ep.stats.errorKinds)) out(`  - ${count} x ${kind.replace(/\|/g, '/')}`)
+      }
+      flush()
+    }
     expect(liquidated, 'no recent LiquidationCall found to use as a test subject').toBeDefined()
     expect(repayer, 'no recent self-Repay found to use as a test subject').toBeDefined()
     const subjects = [liquidated!.user, repayer!]
