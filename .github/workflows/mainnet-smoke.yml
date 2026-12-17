@@ -1,0 +1,46 @@
+name: Mainnet smoke (Aave V3 LendingHistory)
+
+# Manual only: queries real Ethereum mainnet through public JSON-RPC endpoints.
+# Never part of normal CI (network-dependent, rate-limited, slow).
+on:
+  # TEMPORARY for the first validation run on this branch; remove before merge.
+  push:
+    branches: [feat/mainnet-smoke]
+  workflow_dispatch:
+    inputs:
+      rpc_urls:
+        description: Comma-separated keyless JSON-RPC URLs (independent operators)
+        required: false
+        default: https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth.drpc.org
+      log_chunk:
+        description: Blocks per eth_getLogs call (split automatically on errors)
+        required: false
+        default: '50000'
+
+permissions:
+  contents: read
+
+jobs:
+  mainnet-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run mainnet smoke test
+        env:
+          # A repository secret is optional; when present it is added as one more endpoint.
+          MAINNET_RPC_URLS: ${{ inputs.rpc_urls || 'https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth.drpc.org' }}${{ secrets.ETH_MAINNET_RPC_URL && ',' || '' }}${{ secrets.ETH_MAINNET_RPC_URL }}
+          MAINNET_LOG_CHUNK: ${{ inputs.log_chunk || '50000' }}
+        run: npx vitest run test/lending-history.mainnet.test.ts

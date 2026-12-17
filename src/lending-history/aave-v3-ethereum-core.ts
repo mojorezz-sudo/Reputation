@@ -10,13 +10,16 @@ export const AAVE_V3_ETHEREUM_CORE = Object.freeze({
   chainId: 1,
   /** Pool proxy (Aave address book; Aave DAO SEAL Safe Harbor listing). */
   pool: getAddress('0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2'),
+  /** Creates the Pool proxy and emits ProxyCreated(id, proxyAddress, impl). */
+  poolAddressesProvider: getAddress('0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e'),
   /**
-   * Conservative scan start, ~2022-09-09, before the October 2022 DAO vote on a
-   * fresh V3 Ethereum deployment. Not the exact deployment block (unverified):
-   * the RPC adapter PROVES it precedes deployment by checking the pool had no
-   * code at this block. Scanning extra empty blocks costs time, not accuracy.
+   * Lower bound for locating the pool's ProxyCreated log: the first post-Merge
+   * block. Since partial history expiry (EIP-4444, July 2025) many nodes no
+   * longer serve pre-Merge receipts, so nothing may depend on them. The DAO
+   * chose a fresh V3 Ethereum deployment in October 2022, after the Merge.
+   * The scan then starts at the PROVEN creation block, not at a guess.
    */
-  scanFromBlock: 15_500_000n,
+  historySearchFromBlock: 15_537_394n,
 })
 
 /** keccak256 of the canonical event signatures from aave-v3-origin IPool.sol. */
@@ -24,6 +27,8 @@ export const AAVE_V3_EVENT_TOPICS = Object.freeze({
   Borrow: '0xb3d084820fb1a9decffb176436bd02558d15fac9b0ddfed8c465bc7359d7dce0' as Hex,
   Repay: '0xa534c8dbe71f871f9f3530e97a74601fea17b426cae02e1c5aee42c96c784051' as Hex,
   LiquidationCall: '0xe413a321e8681d831f4dbccbca790d2952b56f977908e45be37335533e005286' as Hex,
+  /** PoolAddressesProvider: ProxyCreated(bytes32 indexed id, address indexed proxyAddress, address indexed implementationAddress) */
+  ProxyCreated: '0x4a465a9bd819d9662563c1e11ae958f8109e437e7f4bf1c6ef0b9a7b3f35d478' as Hex,
 })
 
 export const AAVE_V3_POOL_EVENTS_ABI = [

@@ -55,9 +55,13 @@ export type LendingHistoryCoverage = Readonly<{
   throughTimestamp: Date
   fetchedAt: Date
   /**
+   * Proof of where the pool's history begins: the PoolAddressesProvider's
+   * ProxyCreated log for this pool. No pool event can precede it.
+   */
+  poolCreation?: Readonly<{ blockNumber: bigint; transactionHash: Hex; logIndex: number }>
+  /**
    * The adapter asserts it returned EVERY holder-relevant Borrow, Repay and
-   * LiquidationCall log of the pool in [fromBlock, throughBlock], and that the
-   * pool had no code at fromBlock (so nothing happened before coverage).
+   * LiquidationCall log of the pool in [fromBlock, throughBlock].
    */
   complete: boolean
 }>

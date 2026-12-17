@@ -20,9 +20,9 @@ import type {
 } from './types.js'
 
 export const LENDING_HISTORY_METHODOLOGY_VERSION =
-  'lending-history/aave-v3-ethereum-core/0.1.0' as const
+  'lending-history/aave-v3-ethereum-core/0.1.1' as const
 export const NO_KNOWN_LIQUIDATION_METHODOLOGY_VERSION =
-  'no-known-liquidation/aave-v3-ethereum-core/0.1.0' as const
+  'no-known-liquidation/aave-v3-ethereum-core/0.1.1' as const
 
 /** A cycle shorter than this never qualifies (flash/same-block/wash loops). */
 export const MIN_REPAID_CYCLE_SECONDS = 7 * 24 * 60 * 60
@@ -244,8 +244,12 @@ function validateHistory(history: LendingEventHistory, holder: Address): Lending
   }
   if (!isAddress(history.holder) || !isAddressEqual(history.holder, holder)) return 'event_not_for_holder'
   // Cycle state depends on everything before it: both positive AND negative
-  // results require complete coverage from before the pool existed.
-  if (!c.complete || c.fromBlock > AAVE_V3_ETHEREUM_CORE.scanFromBlock) return 'incomplete_history'
+  // results require complete coverage from the pool's proven creation block.
+  const created = c.poolCreation
+  if (!c.complete || !created || created.blockNumber < AAVE_V3_ETHEREUM_CORE.historySearchFromBlock ||
+      c.fromBlock > created.blockNumber || !/^0x[0-9a-fA-F]{64}$/.test(created.transactionHash)) {
+    return 'incomplete_history'
+  }
 
   const seen = new Set<string>()
   for (const e of history.events) {
