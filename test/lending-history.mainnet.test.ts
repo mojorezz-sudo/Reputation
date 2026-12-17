@@ -30,7 +30,7 @@ const URLS = (process.env.MAINNET_RPC_URLS ?? '').split(',').map(s => s.trim()).
 const CHUNK = BigInt(process.env.MAINNET_LOG_CHUNK ?? '50000')
 const suite = URLS.length ? describe : describe.skip
 
-type Stats = { name: string; calls: number; errors: number; ms: number; ok: boolean; note: string }
+type Stats = { name: string; calls: number; errors: number; ms: number; ok: boolean; note: string; lastError: string; errorKinds: Record<string, number> }
 
 function httpClient(url: string, stats: Stats): LendingJsonRpcClient {
   let id = 0
@@ -44,9 +44,15 @@ function httpClient(url: string, stats: Stats): LendingJsonRpcClient {
         redirect: 'error',
         signal: AbortSignal.timeout(60_000),
       }).catch(() => undefined)
-      const body = res && res.ok ? await res.json().catch(() => undefined) as Record<string, unknown> | undefined : undefined
-      if (!body || body.error || !('result' in body)) {
+      const body = res ? await res.json().catch(() => undefined) as Record<string, unknown> | undefined : undefined
+      if (!res || !res.ok || !body || body.error || !('result' in body)) {
         stats.errors++
+        const err = body?.error as { code?: unknown; message?: unknown } | undefined
+        // Node-provided error text only (never the URL), shortened.
+        const kind = `${r.method}: ${res ? 'HTTP ' + res.status : 'network'}${err ? ' / ' + String(err.code) + ' ' + String(err.message).slice(0, 140) : ''}`
+          .replace(/https?:\/\/\S+/g, '[url]')
+        stats.lastError = kind
+        stats.errorKinds[kind] = (stats.errorKinds[kind] ?? 0) + 1
         throw new Error('rpc error') // never include the URL
       }
       return body.result
@@ -72,7 +78,7 @@ const fingerprint = (h: LendingEventHistory) =>
 suite('mainnet smoke: Aave V3 Ethereum Core', () => {
   test('independent endpoints agree; liquidation detected; creation proven post-Merge', async () => {
     const endpoints = URLS.map((url, i) => {
-      const stats: Stats = { name: 'endpoint-' + (i + 1), calls: 0, errors: 0, ms: 0, ok: false, note: '' }
+      const stats: Stats = { name: 'endpoint-' + (i + 1), calls: 0, errors: 0, ms: 0, ok: false, note: '', lastError: '', errorKinds: {} }
       return { stats, client: httpClient(url, stats) }
     })
 
@@ -125,6 +131,11 @@ suite('mainnet smoke: Aave V3 Ethereum Core', () => {
     out('|---|---|---|---|---|---|')
     for (const ep of endpoints) {
       out(`| ${ep.stats.name} | ${ep.stats.ok ? 'ok' : 'FAILED'} | ${ep.stats.calls} | ${ep.stats.errors} | ${Math.round(ep.stats.ms / 1000)} | ${ep.stats.note} |`)
+    }
+    out('')
+    out('Node error messages (by kind):')
+    for (const ep of endpoints) {
+      for (const [kind, count] of Object.entries(ep.stats.errorKinds)) out(`- ${ep.stats.name}: ${count} x ${kind.replace(/\|/g, '/')}`)
     }
 
     const ok = [...results.entries()]
