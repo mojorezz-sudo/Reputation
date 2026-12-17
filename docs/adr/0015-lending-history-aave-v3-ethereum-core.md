@@ -78,9 +78,32 @@ As with OnchainAge, results are `satisfied`, `not_satisfied` or `unverifiable`:
 - The tests also found and fixed a real adapter bug: a non-integer `BigInt` in the block-time bound made every call throw.
 - Full suite: 231 tests in 21 files, typecheck clean.
 
+## E2. Amendment 2026-12-17 (v0.1.1): start proof via logs; first mainnet runs
+
+**Start proof changed.** The original `eth_getCode` proof needed archive state, and its scan start (15,500,000) lies before the Merge. Since partial history expiry (EIP-4444, July 2025), execution clients may drop pre-Merge bodies and receipts. Many nodes therefore cannot serve that range; Nethermind, for example, answers such `eth_getLogs` with an error. Now:
+
+- The adapter locates the PoolAddressesProvider (`0x2f39…4E9e`) `ProxyCreated(bytes32 indexed id, address indexed proxyAddress, address indexed impl)` log whose `proxyAddress` is the pool. It searches only from the first post-Merge block, 15,537,394.
+- The scan then starts at that **proven creation block**.
+- No creation log → coverage incomplete and nothing scanned. More than one → error.
+- The evaluator requires `coverage.poolCreation`, `fromBlock ≤ creation block`, and a creation block that is not before the Merge.
+- Both methodology versions are bumped to 0.1.1. The claim definitions are unchanged.
+
+**First mainnet runs (GitHub Actions, workflow `mainnet-smoke.yml`, 2026-12-17).**
+
+- Discovery worked: real recent `LiquidationCall` and self-`Repay` subjects were found and decoded.
+- Every keyless public endpoint refused the historical scan. The adapter failed closed, with redacted errors:
+
+| Endpoint | Node's answer |
+|---|---|
+| PublicNode | HTTP 403: historical (archive) requests require a personal token |
+| 1RPC | `eth_getLogs is limited to 0 - 50 blocks range` |
+| dRPC (keyless free) | `ranges over 100 blocks are not supported on free plan` |
+
+At 50–100 blocks per call, a scan of about 8M blocks would need hundreds of thousands of calls. **A keyed provider is required.** Per a December 2026 comparison of free plans, Infura's free plan has no `eth_getLogs` block cap (at most 10,000 results, 10 s query time) and archive data. Alchemy's free plan is limited to 10 blocks per query and is unsuitable. The workflow now reads `ETH_MAINNET_RPC_URL` (required) and `ETH_MAINNET_RPC_URL_2` (optional second, independent provider) from repository secrets. A single-source run is clearly labelled as not cross-verified.
+
 ## F. Not done
 
-1. **No run against real mainnet data yet.** The workspace cannot reach an Ethereum node. Next step: run the adapter against an archive node for a few known wallets and compare with Etherscan or an Aave subgraph as a second source (ADR 0002 requires two sources before production-like guarantees).
+1. **No successful run against real mainnet data yet.** Keyless endpoints cannot serve the scan (section E2). Next: add a keyed provider as a repository secret and rerun. A second independent provider is needed for ADR 0002's two-source requirement.
 2. **Not wired into credentials.** Credential types, SD-JWT VC disclosures and the issuance service for these claims are a follow-up.
 3. **Smart accounts and positions managed via contracts** (DeFi Saver, Instadapp, Safe modules) are under-counted when the repayer or initiator differs. This is a conservative false negative.
 4. **Aave V3.2+ changes:** stable rate is gone, Umbrella and deficit handling are new. Any new Pool event that changes debt without `Repay` or `LiquidationCall` must be reviewed. v0.1 treats only the three events above as debt changes for the holder's cycles.

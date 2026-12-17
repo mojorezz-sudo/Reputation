@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       rpc_urls:
-        description: Comma-separated keyless JSON-RPC URLs (independent operators)
+        description: Extra comma-separated JSON-RPC URLs (optional; keyless public endpoints proved unusable, see ADR 0015)
         required: false
-        default: https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth.drpc.org
+        default: ''
       log_chunk:
         description: Blocks per eth_getLogs call (split automatically on errors)
         required: false
@@ -40,7 +40,19 @@ jobs:
 
       - name: Run mainnet smoke test
         env:
-          # A repository secret is optional; when present it is added as one more endpoint.
-          MAINNET_RPC_URLS: ${{ inputs.rpc_urls || 'https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth.drpc.org' }}${{ secrets.ETH_MAINNET_RPC_URL && ',' || '' }}${{ secrets.ETH_MAINNET_RPC_URL }}
+          # Repository secrets (Settings -> Secrets and variables -> Actions):
+          #   ETH_MAINNET_RPC_URL   (required)  e.g. an Infura mainnet URL with key
+          #   ETH_MAINNET_RPC_URL_2 (optional)  a second, independent provider
+          # GitHub masks secret values in logs; the test never prints URLs.
+          RPC_1: ${{ secrets.ETH_MAINNET_RPC_URL }}
+          RPC_2: ${{ secrets.ETH_MAINNET_RPC_URL_2 }}
+          RPC_EXTRA: ${{ inputs.rpc_urls }}
           MAINNET_LOG_CHUNK: ${{ inputs.log_chunk || '50000' }}
-        run: npx vitest run test/lending-history.mainnet.test.ts
+        run: |
+          MAINNET_RPC_URLS="$(printf '%s,%s,%s' "$RPC_1" "$RPC_2" "$RPC_EXTRA" | tr -s ',' | sed 's/^,//;s/,$//')"
+          if [ -z "$MAINNET_RPC_URLS" ]; then
+            echo "::error::No RPC endpoint configured. Add the repository secret ETH_MAINNET_RPC_URL."
+            exit 1
+          fi
+          export MAINNET_RPC_URLS
+          npx vitest run test/lending-history.mainnet.test.ts
