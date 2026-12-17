@@ -33,6 +33,8 @@ const suite = URLS.length ? describe : describe.skip
 type Stats = { name: string; calls: number; errors: number; rateLimited: number; ms: number; ok: boolean; note: string; lastError: string; errorKinds: Record<string, number> }
 
 const PACE_MS = Number(process.env.MAINNET_PACE_MS ?? '300')
+const BUDGET_MS = Number(process.env.MAINNET_BUDGET_MIN ?? '40') * 60_000
+const T_START = Date.now()
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 /**
@@ -45,6 +47,14 @@ function httpClient(url: string, stats: Stats): LendingJsonRpcClient {
   let last = 0
   return {
     async request(r: LendingJsonRpcRequest): Promise<unknown> {
+      if (Date.now() - T_START > BUDGET_MS) {
+        stats.errorKinds['time budget exceeded'] = 1
+        throw new Error('time budget exceeded')
+      }
+      if (stats.calls % 25 === 0) {
+        const range = r.method === 'eth_getLogs' ? ` range ${BigInt(r.params[0].fromBlock)}-${BigInt(r.params[0].toBlock)}` : ''
+        console.log(`[progress ${Math.round((Date.now() - T_START) / 1000)}s] ${stats.name} calls=${stats.calls} errors=${stats.errors} 429=${stats.rateLimited}${range} last=${stats.lastError}`)
+      }
       let res: Response | undefined
       for (let attempt = 0; ; attempt++) {
         const wait = last + PACE_MS - Date.now()
@@ -209,5 +219,5 @@ suite('mainnet smoke: Aave V3 Ethereum Core', () => {
     } finally {
       flush()
     }
-  }, 60 * 60_000)
+  }, BUDGET_MS + 10 * 60_000)
 })
