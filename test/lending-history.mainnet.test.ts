@@ -30,20 +30,39 @@ const URLS = (process.env.MAINNET_RPC_URLS ?? '').split(',').map(s => s.trim()).
 const CHUNK = BigInt(process.env.MAINNET_LOG_CHUNK ?? '50000')
 const suite = URLS.length ? describe : describe.skip
 
-type Stats = { name: string; calls: number; errors: number; ms: number; ok: boolean; note: string; lastError: string; errorKinds: Record<string, number> }
+type Stats = { name: string; calls: number; errors: number; rateLimited: number; ms: number; ok: boolean; note: string; lastError: string; errorKinds: Record<string, number> }
 
+const PACE_MS = Number(process.env.MAINNET_PACE_MS ?? '300')
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+/**
+ * Transport with pacing and 429 back-off. Rate limiting is a TRANSPORT concern:
+ * it must be retried here, never surfaced to the adapter, which would treat
+ * any error as "range too large" and split (amplifying the load).
+ */
 function httpClient(url: string, stats: Stats): LendingJsonRpcClient {
   let id = 0
+  let last = 0
   return {
     async request(r: LendingJsonRpcRequest): Promise<unknown> {
-      stats.calls++
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: r.method, params: r.params }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(60_000),
-      }).catch(() => undefined)
+      let res: Response | undefined
+      for (let attempt = 0; ; attempt++) {
+        const wait = last + PACE_MS - Date.now()
+        if (wait > 0) await sleep(wait)
+        last = Date.now()
+        stats.calls++
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: r.method, params: r.params }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(60_000),
+        }).catch(() => undefined)
+        if (res?.status !== 429 || attempt >= 7) break
+        stats.rateLimited++
+        const retryAfter = Number(res.headers.get('retry-after'))
+        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 60) * 1000 : Math.min(1000 * 2 ** attempt, 30_000))
+      }
       const body = res ? await res.json().catch(() => undefined) as Record<string, unknown> | undefined : undefined
       if (!res || !res.ok || !body || body.error || !('result' in body)) {
         stats.errors++
@@ -78,7 +97,7 @@ const fingerprint = (h: LendingEventHistory) =>
 suite('mainnet smoke: Aave V3 Ethereum Core', () => {
   test('independent endpoints agree; liquidation detected; creation proven post-Merge', async () => {
     const endpoints = URLS.map((url, i) => {
-      const stats: Stats = { name: 'endpoint-' + (i + 1), calls: 0, errors: 0, ms: 0, ok: false, note: '', lastError: '', errorKinds: {} }
+      const stats: Stats = { name: 'endpoint-' + (i + 1), calls: 0, errors: 0, rateLimited: 0, ms: 0, ok: false, note: '', lastError: '', errorKinds: {} }
       return { stats, client: httpClient(url, stats) }
     })
 
@@ -135,10 +154,10 @@ suite('mainnet smoke: Aave V3 Ethereum Core', () => {
 
     out('## Aave V3 Ethereum Core: mainnet smoke test')
     out('')
-    out('| Endpoint | Result | RPC calls | RPC errors (incl. range splits) | Seconds | Note |')
-    out('|---|---|---|---|---|---|')
+    out('| Endpoint | Result | RPC calls | RPC errors (incl. range splits) | 429 retries | Seconds | Note |')
+    out('|---|---|---|---|---|---|---|')
     for (const ep of endpoints) {
-      out(`| ${ep.stats.name} | ${ep.stats.ok ? 'ok' : 'FAILED'} | ${ep.stats.calls} | ${ep.stats.errors} | ${Math.round(ep.stats.ms / 1000)} | ${ep.stats.note} |`)
+      out(`| ${ep.stats.name} | ${ep.stats.ok ? 'ok' : 'FAILED'} | ${ep.stats.calls} | ${ep.stats.errors} | ${ep.stats.rateLimited} | ${Math.round(ep.stats.ms / 1000)} | ${ep.stats.note} |`)
     }
     out('')
     out('Node error messages (by kind):')
