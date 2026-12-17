@@ -443,8 +443,8 @@ Figma is connected, but no Figma design is a source-of-truth dependency for the 
 
 Agreed with the owner 2026-12-12. Product framing: verifiable DeFi reputation (no coin); first customers are most likely airdrop/campaign filtering and DAO access, where verification happens off-chain. On-chain lending needs an on-chain-verifiable form later.
 
-1. **Privacy-preserving revocation status.** IN PROGRESS: Token Status List for SD-JWT VC implemented in ADR 0014 (draft PR). Remaining: durable atomic issuer store, publication pipeline and key rotation, W3C Bitstring Status List for the native VC 2.0 credential.
-2. **LendingHistory with Aave V3 Ethereum Core**, behind its own versioned adapter. Do not mix into OnchainAge. Abuse controls: wash activity, circular flows, flash loans, short-lived capital, protocol upgrades, incomplete event indexing.
+1. **Privacy-preserving revocation status.** MERGED (PR #26): Token Status List for SD-JWT VC implemented in ADR 0014 (draft PR). Remaining: durable atomic issuer store, publication pipeline and key rotation, W3C Bitstring Status List for the native VC 2.0 credential.
+2. **LendingHistory with Aave V3 Ethereum Core.** IN PROGRESS: methodology v0.1 (LendingHistory + NoKnownLiquidation), evaluator and JSON-RPC adapter in ADR 0015 (draft PR). Remaining: run against real mainnet data with a second source, wire into credential issuance, smart-account handling.
 3. **One end-to-end pilot flow for a DAO**: e.g. prove "used DeFi for at least a year and never liquidated" to gain access. Show it to real protocols/DAOs.
 4. **Legal review in parallel (no code):** Swedish kreditupplysningslag (permit from IMY for credit-information activity) and GDPR before charging anyone. Keep the boundary: the issuer attests facts; protocols make credit decisions.
 5. After the pilot: two independent OpenID4VP wallets + conformance suite; correlation/unlinkability evaluation before any ZK or unlinkability claim; Redis follow-ups from section 5.
