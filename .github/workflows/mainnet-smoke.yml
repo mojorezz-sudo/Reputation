@@ -3,9 +3,6 @@ name: Mainnet smoke (Aave V3 LendingHistory)
 # Manual only: queries real Ethereum mainnet through public JSON-RPC endpoints.
 # Never part of normal CI (network-dependent, rate-limited, slow).
 on:
-  # TEMPORARY for the first validation run on this branch; remove before merge.
-  push:
-    branches: [feat/mainnet-smoke]
   workflow_dispatch:
     inputs:
       rpc_urls:

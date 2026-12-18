@@ -101,9 +101,34 @@ As with OnchainAge, results are `satisfied`, `not_satisfied` or `unverifiable`:
 
 At 50–100 blocks per call, a scan of about 8M blocks would need hundreds of thousands of calls. **A keyed provider is required.** Per a December 2026 comparison of free plans, Infura's free plan has no `eth_getLogs` block cap (at most 10,000 results, 10 s query time) and archive data. Alchemy's free plan is limited to 10 blocks per query and is unsuitable. The workflow now reads `ETH_MAINNET_RPC_URL` (required) and `ETH_MAINNET_RPC_URL_2` (optional second, independent provider) from repository secrets. A single-source run is clearly labelled as not cross-verified.
 
+**First successful mainnet run (2026-12-18, Infura free plan, single source, GitHub Actions run 50207645643).**
+
+- **Pool creation proven from logs:** `ProxyCreated` for the pool at **block 16,291,127**, tx `0xf2089a3c2a24f512214691c5a51dd57d1a5545758486360f3a1e24547723525d`. This is after the Merge, as the design assumed. The evaluator accepted it as the start of complete coverage.
+- **Subjects** were chosen from recent public logs: in the last 50,000 blocks there were 109 liquidations and 3,957 self-repays. Low-activity addresses were preferred.
+
+| Subject | Events found in full history | LendingHistory (threshold = coverage end) | NoKnownLiquidation |
+|---|---|---|---|
+| `0x30A4…1416` (recently liquidated) | 2 borrow, 1 repay, 2 liquidation | not_satisfied (no qualifying repaid cycle) | not_satisfied; includes the liquidation used for discovery |
+| `0x838A…FFC8` (recent self-repay) | 3 borrow, 1 repay | not_satisfied (no qualifying repaid cycle) | satisfied |
+
+- Both results were decidable: coverage was complete and nothing came back `unverifiable`.
+- No endpoint URL or key appears in the log.
+
+**Operational findings from the runs:**
+
+- **Infura's free plan rejects `eth_getLogs` ranges above 10,000 blocks** (`-32602 range … exceeds limit of 10000`), contrary to a third-party comparison. It also rate-limits heavily: 1,034 HTTP 429 retries in 6,324 calls.
+- One run used a high-activity subject (likely a bot). It needed thousands of block-time lookups and exhausted a 2-hour budget.
+- A full run for two quiet subjects took about **100 minutes**. That is acceptable for a test, but **not for issuance latency**. Production needs a paid node or our own indexer of the pool's events, with a second source.
+- Rate limiting belongs in the transport (back-off on 429). If surfaced to the adapter, it is treated as a range error and split, which amplifies load.
+
+**What this run does NOT show:**
+
+- **Single source:** no independent cross-check yet. ADR 0002 requires two sources before production-like guarantees.
+- **No `satisfied` LendingHistory observed on real data yet.** The positive path is covered by fixture tests only. Next: run for a known wallet with a clean ≥ 7-day self-repaid cycle.
+
 ## F. Not done
 
-1. **No successful run against real mainnet data yet.** Keyless endpoints cannot serve the scan (section E2). Next: add a keyed provider as a repository secret and rerun. A second independent provider is needed for ADR 0002's two-source requirement.
+1. **Second independent source** (another keyed provider via `ETH_MAINNET_RPC_URL_2`, or an Aave subgraph or indexer comparison), and a real **positive** LendingHistory case.
 2. **Not wired into credentials.** Credential types, SD-JWT VC disclosures and the issuance service for these claims are a follow-up.
 3. **Smart accounts and positions managed via contracts** (DeFi Saver, Instadapp, Safe modules) are under-counted when the repayer or initiator differs. This is a conservative false negative.
 4. **Aave V3.2+ changes:** stable rate is gone, Umbrella and deficit handling are new. Any new Pool event that changes debt without `Repay` or `LiquidationCall` must be reviewed. v0.1 treats only the three events above as debt changes for the holder's cycles.
