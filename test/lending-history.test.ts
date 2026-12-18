@@ -22,6 +22,7 @@ const DAY = 86_400_000
 const T0 = Date.parse('2024-01-01T00:00:00.000Z')
 const THROUGH = 21_000_000n
 const USDC_1000 = 1_000_000_000n
+const CREATED = 16_300_000n
 
 let seq = 0
 function at(day: number, block?: bigint) {
@@ -47,7 +48,8 @@ function history(events: NormalizedLendingEvent[], over: Partial<LendingEventHis
     events,
     coverage: {
       providerId: 'fixture', marketId: AAVE_V3_ETHEREUM_CORE.marketId, chainId: 1, pool: POOL,
-      fromBlock: AAVE_V3_ETHEREUM_CORE.scanFromBlock, throughBlock: THROUGH,
+      fromBlock: CREATED, throughBlock: THROUGH,
+      poolCreation: { blockNumber: CREATED, transactionHash: keccak256(toBytes('created')), logIndex: 3 },
       throughTimestamp: new Date(T0 + 400 * DAY), fetchedAt: new Date(T0 + 401 * DAY),
       complete: true, ...over,
     },
@@ -61,6 +63,8 @@ describe('registry facts', () => {
     expect(AAVE_V3_EVENT_TOPICS.Borrow).toBe(keccak256(toBytes('Borrow(address,address,address,uint256,uint8,uint256,uint16)')))
     expect(AAVE_V3_EVENT_TOPICS.Repay).toBe(keccak256(toBytes('Repay(address,address,address,uint256,bool)')))
     expect(AAVE_V3_EVENT_TOPICS.LiquidationCall).toBe(keccak256(toBytes('LiquidationCall(address,address,address,uint256,uint256,address,bool)')))
+    expect(AAVE_V3_EVENT_TOPICS.ProxyCreated).toBe(keccak256(toBytes('ProxyCreated(bytes32,address,address)')))
+    expect(AAVE_V3_ETHEREUM_CORE.historySearchFromBlock).toBe(15_537_394n) // first post-Merge block
   })
 
   test('pool and reserve addresses are checksummed; minimums are in token units', () => {
@@ -131,7 +135,11 @@ describe('fails closed on incomplete or inconsistent data', () => {
 
   test('even a clean cycle is unverifiable without complete coverage from before deployment', () => {
     expect(evaluate(good, 365, { complete: false })).toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
-    expect(evaluate(good, 365, { fromBlock: 16_500_000n })).toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
+    expect(evaluate(good, 365, { fromBlock: CREATED + 1n })).toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
+    expect(evaluate(good, 365, { poolCreation: undefined })).toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
+    // A "creation" claimed before the Merge cannot have been checked on pruned nodes: refused.
+    expect(evaluate(good, 365, { fromBlock: 15_000_000n, poolCreation: { blockNumber: 15_000_000n, transactionHash: keccak256(toBytes('c')), logIndex: 0 } }))
+      .toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
   })
 
   test('nothing found but coverage ends before the threshold -> unverifiable, not not_satisfied', () => {

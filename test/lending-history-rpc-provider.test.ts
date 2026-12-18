@@ -11,6 +11,7 @@ import { describe, expect, test } from 'vitest'
 
 import {
   AAVE_V3_ETHEREUM_CORE,
+  AAVE_V3_EVENT_TOPICS,
   AAVE_V3_POOL_EVENTS_ABI,
   AaveV3EthereumCoreRpcProvider,
   evaluateLendingHistory,
@@ -23,14 +24,23 @@ const OTHER = getAddress('0x00000000000000000000000000000000000000b2')
 const USDC = getAddress('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48')
 const WETH = getAddress('0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2')
 const POOL = AAVE_V3_ETHEREUM_CORE.pool
-const START = AAVE_V3_ETHEREUM_CORE.scanFromBlock
+const SEARCH_FROM = AAVE_V3_ETHEREUM_CORE.historySearchFromBlock
+const START = 16_300_000n // pool proxy creation block in this fixture
 const HEAD = START + 1_000_000n
 const GENESIS_TS = 1_600_000_000
-const ts = (block: bigint) => GENESIS_TS + Number(block - START) * 12
+const ts = (block: bigint) => GENESIS_TS + Number(block - SEARCH_FROM) * 12
 const hex = (n: bigint | number) => `0x${n.toString(16)}` as Hex
 
 type Log = { block: bigint; logIndex: number; topics: Hex[]; data: Hex; address?: Address; removed?: boolean }
 let n = 0
+const PROVIDER = AAVE_V3_ETHEREUM_CORE.poolAddressesProvider
+const padTopic = (a: Address) => ('0x' + '0'.repeat(24) + a.slice(2).toLowerCase()) as Hex
+function proxyCreatedLog(block = START, proxy: Address = POOL): Log {
+  return {
+    block, logIndex: n++, address: PROVIDER, data: '0x',
+    topics: [AAVE_V3_EVENT_TOPICS.ProxyCreated, ('0x504f4f4c' + '0'.repeat(56)) as Hex, padTopic(proxy), padTopic(OTHER)],
+  }
+}
 function borrowLog(block: bigint, amount: bigint, onBehalfOf = HOLDER, initiator = HOLDER): Log {
   return {
     block, logIndex: n++,
@@ -54,7 +64,8 @@ function liquidationLog(block: bigint): Log {
 }
 
 /** Minimal JSON-RPC node that applies real eth_getLogs topic-filter semantics. */
-function fakeNode(logs: Log[], opts: { code?: string; maxSpan?: bigint; fail?: (r: LendingJsonRpcRequest) => boolean } = {}) {
+function fakeNode(chainLogs: Log[], opts: { creation?: Log[]; maxSpan?: bigint; fail?: (r: LendingJsonRpcRequest) => boolean } = {}) {
+  const logs = [...(opts.creation ?? [proxyCreatedLog()]), ...chainLogs]
   const calls: LendingJsonRpcRequest[] = []
   const matches = (filter: readonly (Hex | readonly Hex[] | null)[], topics: Hex[]) =>
     filter.every((f, i) => f === null || (Array.isArray(f) ? f.map(x => x.toLowerCase()) : [String(f).toLowerCase()]).includes(topics[i]?.toLowerCase() ?? ''))
@@ -68,7 +79,6 @@ function fakeNode(logs: Log[], opts: { code?: string; maxSpan?: bigint; fail?: (
           const number = r.params[0] === 'finalized' ? HEAD : BigInt(r.params[0])
           return { number: hex(number), timestamp: hex(ts(number)) }
         }
-        if (r.method === 'eth_getCode') return opts.code ?? '0x'
         const f = r.params[0]
         const from = BigInt(f.fromBlock), to = BigInt(f.toBlock)
         if (opts.maxSpan && to - from + 1n > opts.maxSpan) throw new Error('query returned more than 10000 results')
@@ -97,7 +107,7 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
     ])
     const h = await provider(node).getHolderEvents({ holder: HOLDER })
     expect(h.events.map(e => e.kind)).toEqual(['borrow', 'repay'])
-    expect(h.coverage).toMatchObject({ complete: true, fromBlock: START, throughBlock: HEAD, pool: POOL })
+    expect(h.coverage).toMatchObject({ complete: true, fromBlock: START, throughBlock: HEAD, pool: POOL, poolCreation: { blockNumber: START } })
     expect(h.coverage.throughTimestamp.getTime()).toBe(ts(HEAD) * 1000)
 
     const lh = evaluateLendingHistory({ holderAddress: HOLDER, thresholdDate: new Date(ts(HEAD) * 1000), history: h })
@@ -108,7 +118,7 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
   test('queries every block exactly once, contiguous, with the holder in the right topic slot', async () => {
     const node = fakeNode([])
     await provider(node, 300_001n).getHolderEvents({ holder: HOLDER })
-    const logCalls = node.calls.filter(c => c.method === 'eth_getLogs') as Extract<LendingJsonRpcRequest, { method: 'eth_getLogs' }>[]
+    const logCalls = node.calls.filter(c => c.method === 'eth_getLogs' && c.params[0].address === POOL) as Extract<LendingJsonRpcRequest, { method: 'eth_getLogs' }>[]
     const holderTopic = ('0x' + '0'.repeat(24) + HOLDER.slice(2)).toLowerCase()
     const borrowRepay = logCalls.filter(c => c.params[0].topics.length === 3)
     const liq = logCalls.filter(c => c.params[0].topics.length === 4)
@@ -132,11 +142,35 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
     expect(evaluateNoKnownLiquidation({ holderAddress: HOLDER, history: h }).status).toBe('not_satisfied')
   })
 
-  test('pool code at the scan start means the start is not proven early enough -> incomplete', async () => {
-    const h = await provider(fakeNode([], { code: '0x6080' })).getHolderEvents({ holder: HOLDER })
-    expect(h.coverage.complete).toBe(false)
+  test('no ProxyCreated log for the pool -> nothing scanned, incomplete; a log for another proxy is ignored', async () => {
+    const node = fakeNode([liquidationLog(START + 10n)], { creation: [proxyCreatedLog(START, OTHER)] })
+    const h = await provider(node).getHolderEvents({ holder: HOLDER })
+    expect(h.coverage).toMatchObject({ complete: false })
+    expect(h.events).toEqual([])
     expect(evaluateNoKnownLiquidation({ holderAddress: HOLDER, history: h }))
       .toMatchObject({ status: 'unverifiable', reason: 'incomplete_history' })
+    const poolCalls = node.calls.filter(c => c.method === 'eth_getLogs' && c.params[0].address === POOL)
+    expect(poolCalls).toHaveLength(0)
+  })
+
+  test('the creation proof is searched once per provider and reused for later holders', async () => {
+    const node = fakeNode([])
+    const p = provider(node)
+    await p.getHolderEvents({ holder: HOLDER })
+    await p.getHolderEvents({ holder: OTHER })
+    const searches = node.calls.filter(c => c.method === 'eth_getLogs' && c.params[0].address === AAVE_V3_ETHEREUM_CORE.poolAddressesProvider)
+    expect(new Set(searches.map(c => (c as Extract<LendingJsonRpcRequest, { method: 'eth_getLogs' }>).params[0].fromBlock)).size).toBe(searches.length)
+  })
+
+  test('the pool proxy created twice is refused; the search never touches pre-Merge blocks', async () => {
+    const twice = fakeNode([], { creation: [proxyCreatedLog(START), proxyCreatedLog(START + 9n)] })
+    await expect(provider(twice).getHolderEvents({ holder: HOLDER })).rejects.toThrow('more than once')
+    const node = fakeNode([])
+    await provider(node).getHolderEvents({ holder: HOLDER })
+    const lowest = node.calls.filter(c => c.method === 'eth_getLogs')
+      .map(c => BigInt((c as Extract<LendingJsonRpcRequest, { method: 'eth_getLogs' }>).params[0].fromBlock))
+      .reduce((a, b) => (a < b ? a : b))
+    expect(lowest).toBe(15_537_394n)
   })
 
   test('persistent RPC failure throws without leaking the endpoint', async () => {
@@ -159,7 +193,7 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
       const node = fakeNode([])
       const inner = node.client.request
       node.client.request = async (r: LendingJsonRpcRequest) => {
-        if (r.method === 'eth_getLogs' && BigInt(r.params[0].fromBlock) === START && r.params[0].topics.length === 3) {
+        if (r.method === 'eth_getLogs' && r.params[0].address === POOL && BigInt(r.params[0].fromBlock) === START && r.params[0].topics.length === 3) {
           return [{
             address: (log.address ?? POOL), topics: log.topics, data: log.data, blockNumber: hex(log.block),
             logIndex: '0x0', transactionHash: keccak256(toBytes(name)), removed: log.removed ?? false,
@@ -172,7 +206,7 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
     // A log outside the requested block range is refused too.
     const node = fakeNode([])
     const inner = node.client.request
-    node.client.request = async (r: LendingJsonRpcRequest) => r.method === 'eth_getLogs' && BigInt(r.params[0].fromBlock) === START
+    node.client.request = async (r: LendingJsonRpcRequest) => r.method === 'eth_getLogs' && r.params[0].address === POOL && BigInt(r.params[0].fromBlock) === START
       ? [{ address: POOL, topics: base.topics, data: base.data, blockNumber: hex(HEAD + 10n), logIndex: '0x0', transactionHash: keccak256(toBytes('x')) }]
       : inner(r)
     await expect(provider(node).getHolderEvents({ holder: HOLDER })).rejects.toThrow('outside')

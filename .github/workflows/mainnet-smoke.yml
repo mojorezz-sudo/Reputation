@@ -1,0 +1,57 @@
+name: Mainnet smoke (Aave V3 LendingHistory)
+
+# Manual only: queries real Ethereum mainnet through public JSON-RPC endpoints.
+# Never part of normal CI (network-dependent, rate-limited, slow).
+on:
+  workflow_dispatch:
+    inputs:
+      rpc_urls:
+        description: Extra comma-separated JSON-RPC URLs (optional; keyless public endpoints proved unusable, see ADR 0015)
+        required: false
+        default: ''
+      log_chunk:
+        description: Blocks per eth_getLogs call (Infura free allows at most 10000; split automatically on errors)
+        required: false
+        default: '10000'
+
+permissions:
+  contents: read
+
+jobs:
+  mainnet-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run mainnet smoke test
+        env:
+          # Repository secrets (Settings -> Secrets and variables -> Actions):
+          #   ETH_MAINNET_RPC_URL   (required)  e.g. an Infura mainnet URL with key
+          #   ETH_MAINNET_RPC_URL_2 (optional)  a second, independent provider
+          # GitHub masks secret values in logs; the test never prints URLs.
+          RPC_1: ${{ secrets.ETH_MAINNET_RPC_URL }}
+          RPC_2: ${{ secrets.ETH_MAINNET_RPC_URL_2 }}
+          RPC_EXTRA: ${{ inputs.rpc_urls }}
+          MAINNET_LOG_CHUNK: ${{ inputs.log_chunk || '10000' }}
+          MAINNET_PACE_MS: '550'
+          MAINNET_BUDGET_MIN: '120'
+        run: |
+          MAINNET_RPC_URLS="$(printf '%s,%s,%s' "$RPC_1" "$RPC_2" "$RPC_EXTRA" | tr -s ',' | sed 's/^,//;s/,$//')"
+          if [ -z "$MAINNET_RPC_URLS" ]; then
+            echo "::error::No RPC endpoint configured. Add the repository secret ETH_MAINNET_RPC_URL."
+            exit 1
+          fi
+          export MAINNET_RPC_URLS
+          npx vitest run test/lending-history.mainnet.test.ts

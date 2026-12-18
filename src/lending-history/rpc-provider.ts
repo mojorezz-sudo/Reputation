@@ -1,8 +1,10 @@
 /**
  * Aave V3 Ethereum Core holder-event adapter over plain Ethereum JSON-RPC
- * (`eth_getLogs`, `eth_getBlockByNumber`, `eth_getCode`). Vendor-neutral:
- * any archive-capable node works. Proves its own coverage claim:
- *  - the pool had NO code at the scan start (nothing could precede coverage);
+ * (`eth_getLogs`, `eth_getBlockByNumber`). Vendor-neutral: any node that
+ * serves post-Merge receipts works; archive state is not required. Proves its own coverage claim:
+ *  - the scan starts at the pool's PROVEN creation block: the
+ *    PoolAddressesProvider's ProxyCreated log for this pool (a log query, so
+ *    no archive state is needed and no pre-Merge history is touched);
  *  - every block from the scan start through the finalized head is queried,
  *    in contiguous chunks, with the holder in the correct indexed topic;
  *  - every returned log is from the pool, inside its chunk, not removed, and
@@ -31,7 +33,6 @@ export type LendingJsonRpcRequest =
       address: Address; fromBlock: Hex; toBlock: Hex; topics: readonly (Hex | readonly Hex[] | null)[]
     }>] }>
   | Readonly<{ method: 'eth_getBlockByNumber'; params: readonly [Hex | 'finalized', false] }>
-  | Readonly<{ method: 'eth_getCode'; params: readonly [Address, Hex] }>
 
 export interface LendingJsonRpcClient {
   request(input: LendingJsonRpcRequest): Promise<unknown>
@@ -57,6 +58,8 @@ export class AaveV3EthereumCoreRpcProvider {
   readonly #chunk: bigint
   readonly #minChunk: bigint
   readonly #clock: () => number
+  /** The pool's creation is immutable: once proven, reuse it for every holder. */
+  #creation: { blockNumber: bigint; transactionHash: Hex; logIndex: number } | undefined
 
   constructor(options: AaveV3RpcProviderOptions) {
     const chunk = options.chunkSize ?? 50_000n
@@ -74,25 +77,30 @@ export class AaveV3EthereumCoreRpcProvider {
     const holder = getAddress(input.holder)
     const fetchedAt = new Date(this.#clock())
     const pool = AAVE_V3_ETHEREUM_CORE.pool
-    const fromBlock = AAVE_V3_ETHEREUM_CORE.scanFromBlock
-
     const head = await this.#block('finalized')
-    if (head.number < fromBlock) throw new LendingHistoryProviderError('Finalized head precedes scan start')
-
-    // Pre-deployment proof: no code at the scan start => no events before it.
-    const code = await this.#client.request({ method: 'eth_getCode', params: [pool, hex(fromBlock)] })
-    if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) {
-      throw new LendingHistoryProviderError('Invalid eth_getCode response')
+    const creation = this.#creation ?? await this.findPoolCreation(head.number)
+    if (creation) this.#creation = creation
+    if (!creation) {
+      // Without a proven start, no result can be trusted: report incomplete, scan nothing.
+      return {
+        holder,
+        coverage: {
+          providerId: this.id, marketId: AAVE_V3_ETHEREUM_CORE.marketId, chainId: AAVE_V3_ETHEREUM_CORE.chainId,
+          pool, fromBlock: AAVE_V3_ETHEREUM_CORE.historySearchFromBlock, throughBlock: head.number,
+          throughTimestamp: head.timestamp, fetchedAt, complete: false,
+        },
+        events: [],
+      }
     }
-    const preDeploymentProven = code === '0x'
+    const fromBlock = creation.blockNumber
 
     const holderTopic = pad(holder, { size: 32 }).toLowerCase() as Hex
     const raw: RawLog[] = []
     for (let start = fromBlock; start <= head.number; start += this.#chunk) {
       const end = min(start + this.#chunk - 1n, head.number)
       // Borrow.onBehalfOf and Repay.user are both topic[2]; LiquidationCall.user is topic[3].
-      raw.push(...await this.#logs(start, end, [[AAVE_V3_EVENT_TOPICS.Borrow, AAVE_V3_EVENT_TOPICS.Repay], null, holderTopic]))
-      raw.push(...await this.#logs(start, end, [AAVE_V3_EVENT_TOPICS.LiquidationCall, null, null, holderTopic]))
+      raw.push(...await this.#logs(pool, start, end, [[AAVE_V3_EVENT_TOPICS.Borrow, AAVE_V3_EVENT_TOPICS.Repay], null, holderTopic]))
+      raw.push(...await this.#logs(pool, start, end, [AAVE_V3_EVENT_TOPICS.LiquidationCall, null, null, holderTopic]))
     }
 
     const timestamps = new Map<bigint, Date>([[head.number, head.timestamp]])
@@ -119,18 +127,40 @@ export class AaveV3EthereumCoreRpcProvider {
         throughBlock: head.number,
         throughTimestamp: head.timestamp,
         fetchedAt,
-        complete: preDeploymentProven,
+        poolCreation: creation,
+        complete: true,
       },
       events,
     }
   }
 
-  async #logs(from: bigint, to: bigint, topics: readonly (Hex | readonly Hex[] | null)[], depth = 0): Promise<RawLog[]> {
+  /**
+   * Locate the PoolAddressesProvider's ProxyCreated log whose proxyAddress is
+   * the pool. Exactly one is expected; none => undefined; several => error.
+   */
+  async findPoolCreation(headNumber: bigint): Promise<{ blockNumber: bigint; transactionHash: Hex; logIndex: number } | undefined> {
+    const provider = AAVE_V3_ETHEREUM_CORE.poolAddressesProvider
+    const poolTopic = pad(AAVE_V3_ETHEREUM_CORE.pool, { size: 32 }).toLowerCase() as Hex
+    const found: RawLog[] = []
+    for (let start = AAVE_V3_ETHEREUM_CORE.historySearchFromBlock; start <= headNumber; start += this.#chunk) {
+      const end = min(start + this.#chunk - 1n, headNumber)
+      found.push(...await this.#logs(provider, start, end, [AAVE_V3_EVENT_TOPICS.ProxyCreated, null, poolTopic]))
+    }
+    if (found.length > 1) throw new LendingHistoryProviderError('Pool proxy created more than once')
+    const log = found[0]
+    if (!log) return undefined
+    if (log.topics[0]?.toLowerCase() !== AAVE_V3_EVENT_TOPICS.ProxyCreated || log.topics[2]?.toLowerCase() !== poolTopic) {
+      throw new LendingHistoryProviderError('Malformed ProxyCreated log')
+    }
+    return { blockNumber: log.blockNumber, transactionHash: log.transactionHash, logIndex: log.logIndex }
+  }
+
+  async #logs(address: Address, from: bigint, to: bigint, topics: readonly (Hex | readonly Hex[] | null)[], depth = 0): Promise<RawLog[]> {
     let result: unknown
     try {
       result = await this.#client.request({
         method: 'eth_getLogs',
-        params: [{ address: AAVE_V3_ETHEREUM_CORE.pool, fromBlock: hex(from), toBlock: hex(to), topics }],
+        params: [{ address, fromBlock: hex(from), toBlock: hex(to), topics }],
       })
     } catch {
       // Providers cap result sizes/spans: split the range, never skip it.
@@ -139,10 +169,10 @@ export class AaveV3EthereumCoreRpcProvider {
         throw new LendingHistoryProviderError('eth_getLogs failed') // no URL/key in the message
       }
       const mid = from + span / 2n - 1n
-      return [...await this.#logs(from, mid, topics, depth + 1), ...await this.#logs(mid + 1n, to, topics, depth + 1)]
+      return [...await this.#logs(address, from, mid, topics, depth + 1), ...await this.#logs(address, mid + 1n, to, topics, depth + 1)]
     }
     if (!Array.isArray(result)) throw new LendingHistoryProviderError('Invalid eth_getLogs response')
-    return result.map(item => parseLog(item, from, to))
+    return result.map(item => parseLog(item, address, from, to))
   }
 
   async #block(tag: Hex | 'finalized'): Promise<{ number: bigint; timestamp: Date }> {
@@ -162,11 +192,11 @@ type RawLog = Readonly<{
   blockNumber: bigint; logIndex: number; transactionHash: Hex
 }>
 
-function parseLog(item: unknown, from: bigint, to: bigint): RawLog {
+function parseLog(item: unknown, expected: Address, from: bigint, to: bigint): RawLog {
   if (!record(item)) throw new LendingHistoryProviderError('Invalid log')
   const { address, topics, data, blockNumber, logIndex, transactionHash, removed } = item
   if (removed === true) throw new LendingHistoryProviderError('Removed (reorged) log in finalized range')
-  if (typeof address !== 'string' || !isAddress(address) || !isAddressEqual(address, AAVE_V3_ETHEREUM_CORE.pool) ||
+  if (typeof address !== 'string' || !isAddress(address) || !isAddressEqual(address, expected) ||
       !Array.isArray(topics) || !topics.every(t => typeof t === 'string' && /^0x[0-9a-fA-F]{64}$/.test(t)) ||
       typeof data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(data) ||
       typeof blockNumber !== 'string' || !quantity(blockNumber) ||
