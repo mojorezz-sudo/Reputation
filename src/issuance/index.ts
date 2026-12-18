@@ -6,6 +6,7 @@ export {
   ISSUANCE_KEY_PROOF_TYPE,
   MAX_ISSUANCE_SESSION_TTL_MS,
   SecureOnchainAgeIssuanceCoordinator,
+  verifyIssuanceKeyProof,
   type IssuanceRequest,
   type IssuanceSessionStore,
   type IssuedCredentialRegistry,

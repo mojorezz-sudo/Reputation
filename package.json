@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pilot": "tsx examples/dao-pilot/server.ts"
   },
   "dependencies": {
     "jose": "6.2.14",
@@ -17,6 +18,7 @@
   },
   "devDependencies": {
     "@types/node": "24.19.5",
+    "tsx": "4.23.16",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   }

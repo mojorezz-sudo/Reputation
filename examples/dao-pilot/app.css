@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; --b: #8884; --ok: #1a7f37; --no: #b42318; --warn: #9a6700 }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem }
+h1 { font-size: 1.5rem; margin-bottom: .25rem }
+.lead { opacity: .8; margin-top: 0 }
+section { border: 1px solid var(--b); border-radius: 10px; padding: 1rem 1.25rem; margin: 1rem 0 }
+section h2 { font-size: 1.05rem; margin: 0 0 .5rem }
+button { font: inherit; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--b); cursor: pointer }
+button:disabled { opacity: .5; cursor: default }
+.banner { padding: .6rem 1rem; border-radius: 8px; font-weight: 600 }
+.demo { background: #fff3cd; color: #5c4400 }
+.mainnet { background: #dafbe1; color: #0a3d1a }
+.status { margin-top: .5rem; min-height: 1.5em }
+.good { color: var(--ok) } .bad { color: var(--no) } .wait { color: var(--warn) }
+ul { margin: .25rem 0 } code { font-size: .9em }
+label { display: block; margin: .5rem 0 }
