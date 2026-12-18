@@ -58,6 +58,8 @@ export class AaveV3EthereumCoreRpcProvider {
   readonly #chunk: bigint
   readonly #minChunk: bigint
   readonly #clock: () => number
+  /** The pool's creation is immutable: once proven, reuse it for every holder. */
+  #creation: { blockNumber: bigint; transactionHash: Hex; logIndex: number } | undefined
 
   constructor(options: AaveV3RpcProviderOptions) {
     const chunk = options.chunkSize ?? 50_000n
@@ -76,7 +78,8 @@ export class AaveV3EthereumCoreRpcProvider {
     const fetchedAt = new Date(this.#clock())
     const pool = AAVE_V3_ETHEREUM_CORE.pool
     const head = await this.#block('finalized')
-    const creation = await this.findPoolCreation(head.number)
+    const creation = this.#creation ?? await this.findPoolCreation(head.number)
+    if (creation) this.#creation = creation
     if (!creation) {
       // Without a proven start, no result can be trusted: report incomplete, scan nothing.
       return {

@@ -27,7 +27,7 @@ import {
 } from '../src/lending-history/index.js'
 
 const URLS = (process.env.MAINNET_RPC_URLS ?? '').split(',').map(s => s.trim()).filter(Boolean)
-const CHUNK = BigInt(process.env.MAINNET_LOG_CHUNK ?? '50000')
+const CHUNK = BigInt(process.env.MAINNET_LOG_CHUNK ?? '10000')
 const suite = URLS.length ? describe : describe.skip
 
 type Stats = { name: string; calls: number; errors: number; rateLimited: number; ms: number; ok: boolean; note: string; lastError: string; errorKinds: Record<string, number> }

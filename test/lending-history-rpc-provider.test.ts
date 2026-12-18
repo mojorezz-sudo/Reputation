@@ -153,6 +153,15 @@ describe('Aave V3 Ethereum Core RPC adapter', () => {
     expect(poolCalls).toHaveLength(0)
   })
 
+  test('the creation proof is searched once per provider and reused for later holders', async () => {
+    const node = fakeNode([])
+    const p = provider(node)
+    await p.getHolderEvents({ holder: HOLDER })
+    await p.getHolderEvents({ holder: OTHER })
+    const searches = node.calls.filter(c => c.method === 'eth_getLogs' && c.params[0].address === AAVE_V3_ETHEREUM_CORE.poolAddressesProvider)
+    expect(new Set(searches.map(c => (c as Extract<LendingJsonRpcRequest, { method: 'eth_getLogs' }>).params[0].fromBlock)).size).toBe(searches.length)
+  })
+
   test('the pool proxy created twice is refused; the search never touches pre-Merge blocks', async () => {
     const twice = fakeNode([], { creation: [proxyCreatedLog(START), proxyCreatedLog(START + 9n)] })
     await expect(provider(twice).getHolderEvents({ holder: HOLDER })).rejects.toThrow('more than once')

@@ -13,9 +13,9 @@ on:
         required: false
         default: ''
       log_chunk:
-        description: Blocks per eth_getLogs call (split automatically on errors)
+        description: Blocks per eth_getLogs call (Infura free allows at most 10000; split automatically on errors)
         required: false
-        default: '50000'
+        default: '10000'
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ permissions:
 jobs:
   mainnet-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 150
 
     steps:
       - name: Checkout
@@ -47,7 +47,9 @@ jobs:
           RPC_1: ${{ secrets.ETH_MAINNET_RPC_URL }}
           RPC_2: ${{ secrets.ETH_MAINNET_RPC_URL_2 }}
           RPC_EXTRA: ${{ inputs.rpc_urls }}
-          MAINNET_LOG_CHUNK: ${{ inputs.log_chunk || '50000' }}
+          MAINNET_LOG_CHUNK: ${{ inputs.log_chunk || '10000' }}
+          MAINNET_PACE_MS: '550'
+          MAINNET_BUDGET_MIN: '120'
         run: |
           MAINNET_RPC_URLS="$(printf '%s,%s,%s' "$RPC_1" "$RPC_2" "$RPC_EXTRA" | tr -s ',' | sed 's/^,//;s/,$//')"
           if [ -z "$MAINNET_RPC_URLS" ]; then
