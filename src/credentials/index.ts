@@ -22,3 +22,19 @@ export {
   type OnchainAgeCredentialSubject,
   type SecuredCredential,
 } from './types.js'
+export {
+  LENDING_RECORD_MEDIA_TYPE,
+  LENDING_RECORD_SD_SLOTS,
+  LENDING_RECORD_VCT,
+  LendingRecordCredentialIssuer,
+  MAX_LENDING_RECORD_VALIDITY_SECONDS,
+  presentLendingRecord,
+  verifyLendingRecord,
+  type IssuedLendingRecord,
+  type LendingHistorySource,
+  type LendingRecordClaimName,
+  type LendingRecordIssuanceResult,
+  type LendingRecordIssuerOptions,
+  type LendingRecordPolicy,
+  type LendingRecordVerification,
+} from './lending-record-sd-jwt.js'
