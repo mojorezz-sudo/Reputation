@@ -112,25 +112,35 @@ suite('mainnet smoke: Aave V3 Ethereum Core', () => {
     })
 
     // 1. Discover two public test subjects from RECENT logs (small window) on the first endpoint that answers.
+    // Prefer ordinary wallets: an address seen once in the window is unlikely
+    // to be a bot with thousands of events (each needs a block-time lookup).
     let liquidated: { user: Address; tx: Hex } | undefined
     let repayer: Address | undefined
     for (const ep of endpoints) {
       try {
         const head = await ep.client.request({ method: 'eth_getBlockByNumber', params: ['finalized', false] }) as { number: Hex }
         const to = BigInt(head.number)
-        for (let back = 0n; back < 50_000n && (!liquidated || !repayer); back += 2_000n) {
-          const from = to - back - 1_999n
-          const range = { fromBlock: `0x${from.toString(16)}` as Hex, toBlock: `0x${(to - back).toString(16)}` as Hex }
+        const seen = new Map<string, number>()
+        const liqs: { user: Address; tx: Hex }[] = []
+        const reps: Address[] = []
+        for (let back = 0n; back < 50_000n; back += 10_000n) {
+          const range = { fromBlock: `0x${(to - back - 9_999n).toString(16)}` as Hex, toBlock: `0x${(to - back).toString(16)}` as Hex }
           const logs = await ep.client.request({
             method: 'eth_getLogs',
-            params: [{ address: AAVE_V3_ETHEREUM_CORE.pool, ...range, topics: [[AAVE_V3_EVENT_TOPICS.LiquidationCall, AAVE_V3_EVENT_TOPICS.Repay]] }],
+            params: [{ address: AAVE_V3_ETHEREUM_CORE.pool, ...range, topics: [[AAVE_V3_EVENT_TOPICS.LiquidationCall, AAVE_V3_EVENT_TOPICS.Repay, AAVE_V3_EVENT_TOPICS.Borrow]] }],
           }) as Array<{ topics: Hex[]; data: Hex; transactionHash: Hex }>
           for (const log of logs) {
             const d = decodeEventLog({ abi: AAVE_V3_POOL_EVENTS_ABI, topics: log.topics as [Hex, ...Hex[]], data: log.data })
-            if (d.eventName === 'LiquidationCall' && !liquidated) liquidated = { user: d.args.user, tx: log.transactionHash }
-            if (d.eventName === 'Repay' && !repayer && d.args.user === d.args.repayer) repayer = d.args.user
+            const who = d.eventName === 'Borrow' ? d.args.onBehalfOf : d.args.user
+            seen.set(who.toLowerCase(), (seen.get(who.toLowerCase()) ?? 0) + 1)
+            if (d.eventName === 'LiquidationCall') liqs.push({ user: d.args.user, tx: log.transactionHash })
+            if (d.eventName === 'Repay' && d.args.user === d.args.repayer) reps.push(d.args.user)
           }
         }
+        const quiet = (a: Address) => (seen.get(a.toLowerCase()) ?? 0) <= 2
+        liquidated = liqs.find(l => quiet(l.user)) ?? liqs[0]
+        repayer = reps.find(r => quiet(r) && r !== liquidated?.user) ?? reps[0]
+        out(`Discovery: ${liqs.length} liquidations, ${reps.length} self-repays in the last 50,000 blocks; chose low-activity subjects.`)
         if (liquidated && repayer) break
       } catch { /* try the next endpoint for discovery */ }
     }
