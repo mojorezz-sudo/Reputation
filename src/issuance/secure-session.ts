@@ -190,6 +190,52 @@ export async function createIssuanceKeyProof(input: {
 }
 
 /**
+ * Verify an OID4VCI-shaped key proof against a server-side issuance session
+ * that the caller has ALREADY atomically consumed. Returns the holder's public
+ * P-256 JWK (the key the credential will bind to) or undefined. Shared by
+ * every issuance flow so the proof rules cannot drift between credential types.
+ */
+export async function verifyIssuanceKeyProof(input: {
+  proofJwt: string
+  expected: Readonly<{ nonce: string; audience: string; issuedAt: string }>
+  now: Date
+}): Promise<JWK | undefined> {
+  const nowMs = input.now.getTime()
+  const issuedMs = Date.parse(input.expected.issuedAt)
+  if (typeof input.proofJwt !== 'string' || input.proofJwt.length > MAX_JWT_BYTES ||
+      !Number.isFinite(nowMs) || !Number.isFinite(issuedMs)) return undefined
+  try {
+    const header = decodeProtectedHeader(input.proofJwt)
+    if (header.alg !== 'ES256' || header.typ !== ISSUANCE_KEY_PROOF_TYPE ||
+        header.kid !== undefined || header.x5c !== undefined ||
+        !validPublicP256Key(header.jwk)) {
+      return undefined
+    }
+    const imported = await importJWK(header.jwk, 'ES256')
+    const checked = await jwtVerify(input.proofJwt, imported, {
+      algorithms: ['ES256'],
+      typ: ISSUANCE_KEY_PROOF_TYPE,
+      audience: input.expected.audience,
+      currentDate: input.now,
+    })
+    const p = checked.payload
+    if (
+      p.nonce !== input.expected.nonce ||
+      p.aud !== input.expected.audience ||
+      !Number.isSafeInteger(p.iat) ||
+      !Number.isSafeInteger(p.exp) ||
+      p.exp! <= p.iat! ||
+      p.exp! - p.iat! > MAX_PROOF_TTL_SECONDS + 1 ||
+      p.iat! * 1000 < issuedMs - CLOCK_SKEW_MS ||
+      p.iat! * 1000 > nowMs + CLOCK_SKEW_MS
+    ) return undefined
+    return header.jwk
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Application-internal coordinator. Never expose start() with a user-supplied
  * ownership result. An authenticated backend must pass a verified, fresh
  * ownership event created by its own SIWE/session boundary.
@@ -295,34 +341,12 @@ export class SecureOnchainAgeIssuanceCoordinator {
       return { status: 'not_issued', reason: 'session_expired' }
     }
 
-    let holderPublicJwk: JWK
-    try {
-      const header = decodeProtectedHeader(input.proofJwt)
-      if (header.alg !== 'ES256' || header.typ !== ISSUANCE_KEY_PROOF_TYPE ||
-          header.kid !== undefined || header.x5c !== undefined ||
-          !validPublicP256Key(header.jwk)) {
-        throw new Error('Unacceptable proof header')
-      }
-      const imported = await importJWK(header.jwk, 'ES256')
-      const checked = await jwtVerify(input.proofJwt, imported, {
-        algorithms: ['ES256'],
-        typ: ISSUANCE_KEY_PROOF_TYPE,
-        audience: this.#audience,
-        currentDate: now,
-      })
-      const p = checked.payload
-      if (
-        p.nonce !== session.nonce ||
-        p.aud !== session.audience ||
-        !Number.isSafeInteger(p.iat) ||
-        !Number.isSafeInteger(p.exp) ||
-        p.exp! <= p.iat! ||
-        p.exp! - p.iat! > MAX_PROOF_TTL_SECONDS + 1 ||
-        p.iat! * 1000 < issuedMs - CLOCK_SKEW_MS ||
-        p.iat! * 1000 > nowMs + CLOCK_SKEW_MS
-      ) throw new Error('Invalid proof claims')
-      holderPublicJwk = header.jwk
-    } catch {
+    const holderPublicJwk = await verifyIssuanceKeyProof({
+      proofJwt: input.proofJwt,
+      expected: { nonce: session.nonce, audience: session.audience, issuedAt: session.issuedAt },
+      now,
+    })
+    if (!holderPublicJwk) {
       return { status: 'not_issued', reason: 'invalid_key_proof' }
     }
 

@@ -32,3 +32,4 @@ export type {
   NormalizedLiquidationEvent,
   NormalizedRepayEvent,
 } from './types.js'
+export { createFetchJsonRpcClient, type FetchJsonRpcOptions } from './fetch-transport.js'

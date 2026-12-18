@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DAO-pilot – verifierbar lånehistorik</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <h1>DAO-pilot: bevisa din lånehistorik</h1>
+  <p class="lead">Bevisa att din plånbok har lånat och betalat tillbaka på Aave och inte blivit likviderad – utan att visa adressen eller transaktionerna för DAO:n.</p>
+  <div id="mode" class="banner">Laddar…</div>
+
+  <section>
+    <h2>1. Bevisa att du äger plånboken</h2>
+    <p>Du signerar ett meddelande i din wallet. Det kostar ingenting och flyttar inga pengar.</p>
+    <button id="connect">Koppla wallet och signera</button>
+    <div id="s1" class="status"></div>
+  </section>
+
+  <section>
+    <h2>2. Hämta ditt intyg</h2>
+    <label id="scenarioRow" hidden>Demo-scenario:
+      <select id="scenario">
+        <option value="clean">Lånat och betalat tillbaka, aldrig likviderad</option>
+        <option value="liquidated">Lånat och betalat tillbaka, men likviderad senare</option>
+        <option value="never_repaid">Lånat men aldrig betalat tillbaka</option>
+      </select>
+    </label>
+    <button id="issue" disabled>Hämta intyg</button>
+    <div id="s2" class="status"></div>
+  </section>
+
+  <section>
+    <h2>3. Gå in i DAO:n</h2>
+    <p id="rule">DAO:ns regel laddas…</p>
+    <button id="enter" disabled>Visa intyget för DAO:n</button>
+    <div id="s3" class="status"></div>
+  </section>
+
+  <p><small>Lokal pilot för utveckling. Intyget och din intygsnyckel finns bara i den här fliken och försvinner när du stänger den.</small></p>
+  <script src="/app.js"></script>
+</body>
+</html>
